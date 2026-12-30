@@ -39,67 +39,113 @@ void SetupStyle() {
     c[ImGuiCol_FrameBg] = {.13f, .09f, .22f, 1};
 }
 
-static bool GlowButton(const char* label, bool selected, ImVec2 size) {
-    if (selected) ImGui::PushStyleColor(ImGuiCol_Button, {.55f, .12f, .9f, 1});
-    bool hit = ImGui::Button(label, size);
-    if (selected) ImGui::PopStyleColor();
-    if (selected || ImGui::IsItemHovered()) {
-        ImVec2 a = ImGui::GetItemRectMin(), b = ImGui::GetItemRectMax();
-        float pulse = .6f + .4f * sinf((float)ImGui::GetTime() * 4);
-        for (int i = 1; i <= 3; ++i)
-            ImGui::GetWindowDrawList()->AddRect({a.x-i, a.y-i}, {b.x+i, b.y+i}, IM_COL32(120, 80, 255, (int)(90 * pulse / i)), 9, 0, 2);
-    }
-    return hit;
+static float Anim(const char* key, float target, float speed = 12) {   // nilai yang bergerak halus
+    float* v = ImGui::GetStateStorage()->GetFloatRef(ImGui::GetID(key), target);
+    float k = ImGui::GetIO().DeltaTime * speed;
+    *v += (target - *v) * (k > 1 ? 1 : k);
+    return *v;
 }
-static void Toggle(const char* label, int& v) { bool b = v != 0; if (ImGui::Checkbox(label, &b)) v = b; }
-
-static void EffectList(bool onlyFav) {
+static ImU32 Mix(ImVec4 a, ImVec4 b, float t, float alpha = 1) {
+    return ImGui::GetColorU32(ImVec4(a.x+(b.x-a.x)*t, a.y+(b.y-a.y)*t, a.z+(b.z-a.z)*t, (a.w+(b.w-a.w)*t)*alpha));
+}
+static void Toggle(const char* label, int& v) {          // sakelar geser
+    ImVec2 p = ImGui::GetCursorScreenPos();
+    if (ImGui::InvisibleButton(label, {46 + 10 + ImGui::CalcTextSize(label).x, 24})) v = !v;
+    ImGui::PushID(label);
+    float t = Anim("t", v ? 1.f : 0.f);
+    ImGui::PopID();
+    ImDrawList* d = ImGui::GetWindowDrawList();
+    d->AddRectFilled(p, {p.x+46, p.y+24}, Mix({.16f,.12f,.25f,1}, {.55f,.15f,.95f,1}, t), 12);
+    d->AddCircleFilled({p.x+12+22*t, p.y+12}, 9, Mix({.6f,.6f,.7f,1}, {1,.82f,.35f,1}, t));
+    d->AddText({p.x+56, p.y+4}, ImGui::GetColorU32(ImGuiCol_Text), label);
+}
+static void Card(int i) {
+    ImGui::PushID(i); ImGui::BeginGroup();
+    ImVec2 p = ImGui::GetCursorScreenPos(), q{p.x+160, p.y+92};
+    if (ImGui::InvisibleButton("card", {160, 92})) { cfg.fx = i; PreviewEffect(i); }
+    float h = Anim("h", ImGui::IsItemHovered() ? 1.f : 0.f), s = Anim("s", cfg.fx == i ? 1.f : 0.f);
+    ImDrawList* d = ImGui::GetWindowDrawList();
+    float lift = h * 3, t = (float)ImGui::GetTime();
+    p.y -= lift; q.y -= lift;
+    d->AddRectFilled(p, q, Mix({.09f,.06f,.16f,1}, {.24f,.08f,.45f,1}, s > h ? s : h), 12);
+    d->AddRect(p, q, Mix({.3f,.2f,.5f,1}, {.35f,.6f,1,1}, s), 12, 0, 1 + s);
+    static const ImVec4 tint[FX_COUNT] = {{1,.2f,.25f,1}, {1,.78f,.25f,1}, {.25f,.9f,1,1}, {.75f,.35f,1,1}, {1,.45f,.1f,1}};
+    ImVec2 c{p.x+80, p.y+34};
+    ImU32 col = ImGui::GetColorU32(tint[i]);
+    d->AddCircle(c, 20 + 2*sinf(t*3+i), col, 3 + i, 2);      // ikon berputar halus
+    d->AddNgonFilled(c, 9 + 3*h, col, 3 + i);
+    ImVec2 ts = ImGui::CalcTextSize(FX_NAME[i]);
+    d->AddText({c.x - ts.x/2, p.y+66}, ImGui::GetColorU32(ImGuiCol_Text), FX_NAME[i]);
+    if (ImGui::Button((cfg.favorites & (1<<i)) ? "* Favorit" : "+ Favorit", {160, 24})) cfg.favorites ^= 1 << i;
+    ImGui::EndGroup(); ImGui::PopID();
+}
+static void Cards(bool onlyFav) {
+    int n = 0;
     for (int i = 0; i < FX_COUNT; ++i) {
-        if (onlyFav && !(cfg.favorites & (1 << i))) continue;
-        ImGui::PushID(i);
-        if (GlowButton(FX_NAME[i], cfg.fx == i, {230, 34})) cfg.fx = i;
-        ImGui::SameLine(); if (ImGui::Button("Preview")) PreviewEffect(i);
-        ImGui::SameLine(); if (ImGui::Button((cfg.favorites & (1 << i)) ? "* Favorit" : "+ Favorit")) cfg.favorites ^= 1 << i;
-        ImGui::PopID();
+        if (onlyFav && !(cfg.favorites & (1<<i))) continue;
+        if (n++ % 3) ImGui::SameLine();
+        Card(i);
     }
-    if (onlyFav && !cfg.favorites) ImGui::TextDisabled("Belum ada favorit.");
+    if (!n) ImGui::TextDisabled("Belum ada favorit.");
 }
 
 void DrawGui(bool& open) {
     static int page = 0;
-    ImGui::SetNextWindowSize({760, 510}, ImGuiCond_FirstUseEver);
-    if (!ImGui::Begin("KILL EFEK RAWA RONTOK 3.0", &open, ImGuiWindowFlags_NoCollapse)) { ImGui::End(); return; }
+    static float show = 0, slide = 0, barY = -1;
+    static double lastDraw = 0;
+    float dt = ImGui::GetIO().DeltaTime;
+    if (ImGui::GetTime() - lastDraw > .2) show = 0;          // baru dibuka: fade in
+    lastDraw = ImGui::GetTime();
+    show += (1 - show) * fminf(1, dt*10); slide += (1 - slide) * fminf(1, dt*10);
+    ImGui::PushStyleVar(ImGuiStyleVar_Alpha, show);
+    ImGui::SetNextWindowSize({780, 520}, ImGuiCond_FirstUseEver);
+    if (!ImGui::Begin("KILL EFEK RAWA RONTOK 3.0", &open, ImGuiWindowFlags_NoCollapse)) { ImGui::End(); ImGui::PopStyleVar(); return; }
     ImVec2 a = ImGui::GetCursorScreenPos(); float w = ImGui::GetContentRegionAvail().x;
-    ImGui::GetWindowDrawList()->AddRectFilledMultiColor(a, {a.x + w, a.y + 5},
-        IM_COL32(170,40,255,255), IM_COL32(30,140,255,255), IM_COL32(255,190,50,255), IM_COL32(230,30,60,255));
+    ImDrawList* d = ImGui::GetWindowDrawList();
+    d->AddRectFilledMultiColor(a, {a.x+w, a.y+4}, IM_COL32(170,40,255,255), IM_COL32(30,140,255,255), IM_COL32(255,190,50,255), IM_COL32(230,30,60,255));
+    float x = a.x + fmodf((float)ImGui::GetTime()*260, w - 80);
+    d->AddRectFilledMultiColor({x, a.y}, {x+80, a.y+4}, 0, IM_COL32(255,255,255,170), IM_COL32(255,255,255,170), 0);
     ImGui::Dummy({w, 8});
     ImGui::BeginChild("side", {190, 0}, ImGuiChildFlags_Border);
+    d = ImGui::GetWindowDrawList();
+    float top = ImGui::GetCursorScreenPos().y - ImGui::GetWindowPos().y;
+    float target = top + page * 36.f;
+    barY = barY < 0 ? target : barY + (target - barY) * fminf(1, dt*14);
+    ImVec2 b{ImGui::GetCursorScreenPos().x, ImGui::GetWindowPos().y + barY};
+    d->AddRectFilledMultiColor(b, {b.x+174, b.y+30}, IM_COL32(150,40,240,230), IM_COL32(40,110,255,90), IM_COL32(40,110,255,90), IM_COL32(150,40,240,230));
+    d->AddRectFilled(b, {b.x+4, b.y+30}, IM_COL32(255,195,60,255), 2);
     for (int i = 0; i < 11; ++i) {
-        if (GlowButton((std::string("     ") + PAGES[i]).c_str(), page == i, {-1, 30})) page = i;
-        ImVec2 m = ImGui::GetItemRectMin();
-        ImGui::GetWindowDrawList()->AddNgonFilled({m.x + 15, m.y + 15}, 6, IM_COL32(255,195,60,255), 3 + i % 4);  // ikon
+        ImVec2 p = ImGui::GetCursorScreenPos();
+        ImGui::PushID(i);
+        if (ImGui::InvisibleButton("nav", {174, 30}) && page != i) { page = i; slide = 0; }
+        float h = Anim("h", ImGui::IsItemHovered() ? 1.f : 0.f);
+        ImGui::PopID();
+        d->AddNgonFilled({p.x+18+4*h, p.y+15}, 6, IM_COL32(255,195,60,255), 3 + i%4);
+        d->AddText({p.x+34+4*h, p.y+7}, ImGui::GetColorU32(ImGuiCol_Text), PAGES[i]);
+        ImGui::Dummy({0, 0});
+        ImGui::SetCursorScreenPos({p.x, p.y+36});
     }
+    ImGui::Dummy({0, 0});
     ImGui::EndChild(); ImGui::SameLine();
     ImGui::BeginChild("body", {0, 0}, ImGuiChildFlags_Border);
-    ImGui::TextColored({1, .78f, .25f, 1}, "%s", PAGES[page]); ImGui::Separator();
+    ImGui::SetCursorPosX(ImGui::GetCursorPosX() + (1-slide)*40);
+    ImGui::BeginGroup();
+    ImGui::PushStyleVar(ImGuiStyleVar_Alpha, show * (.2f + .8f*slide));
+    ImGui::TextColored({1,.78f,.25f,1}, "%s", PAGES[page]); ImGui::Separator();
     switch (page) {
     case 0:
         Toggle("Kill effect aktif", cfg.enabled);
         ImGui::Text("Efek terpilih: %s", FX_NAME[cfg.fx]);
         ImGui::Text("FPS: %.0f", ImGui::GetIO().Framerate);
-        if (GlowButton("Preview efek", false, {180, 36})) PreviewEffect(cfg.fx);
+        if (ImGui::Button("Preview efek", {180, 36})) PreviewEffect(cfg.fx);
         break;
-    case 1: case 2: EffectList(false); break;
+    case 1: case 2: Cards(false); break;
     case 3: ImGui::RadioButton("Tanpa pet", &cfg.pet, 0); ImGui::RadioButton("Tengkorak", &cfg.pet, 1); ImGui::RadioButton("Orb roh", &cfg.pet, 2); break;
-    case 4: Toggle("Aura karakter (cincin energi)", cfg.aura); break;
-    case 5: Toggle("Aura senjata (di tangan kanan)", cfg.wpnAura); break;
-    case 6: Toggle("Jejak kaki bercahaya", cfg.steps); break;
-    case 7:
-        Toggle("Suara efek", cfg.sound);
-        ImGui::SliderFloat("Volume", &cfg.volume, 0, 1, "%.2f");
-        ImGui::TextWrapped("Setiap efek memakai RawaRontok/fx1.wav - fx4.wav (PCM 16-bit).");
-        break;
-    case 8: Toggle("Acak dari favorit saat kill", cfg.randomFav); EffectList(true); break;
+    case 4: Toggle("Aura karakter", cfg.aura); break;
+    case 5: Toggle("Aura senjata", cfg.wpnAura); break;
+    case 6: Toggle("Jejak kaki", cfg.steps); break;
+    case 7: Toggle("Suara efek", cfg.sound); ImGui::SliderFloat("Volume", &cfg.volume, 0, 1, "%.2f"); break;
+    case 8: Toggle("Acak dari favorit saat kill", cfg.randomFav); Cards(true); break;
     case 9:
         Toggle("Hanya kill saya", cfg.onlyMine); Toggle("Tampilkan ELIMINATED", cfg.banner);
         Toggle("Warna pelangi", cfg.rainbow); ImGui::ColorEdit3("Warna RGB", cfg.color);
@@ -112,8 +158,9 @@ void DrawGui(bool& open) {
     if (page != 10) {
         ImGui::Separator();
         static double saved = -10;
-        if (GlowButton("Simpan", false, {120, 32})) { SaveConfig(); saved = ImGui::GetTime(); }
-        if (ImGui::GetTime() - saved < 2) { ImGui::SameLine(); ImGui::TextColored({.3f, 1, .5f, 1}, "Konfigurasi tersimpan"); }
+        if (ImGui::Button("Simpan", {120, 32})) { SaveConfig(); saved = ImGui::GetTime(); }
+        if (ImGui::GetTime() - saved < 2) { ImGui::SameLine(); ImGui::TextColored({.3f,1,.5f,1}, "Konfigurasi tersimpan"); }
     }
-    ImGui::EndChild(); ImGui::End();
+    ImGui::PopStyleVar(); ImGui::EndGroup();
+    ImGui::EndChild(); ImGui::End(); ImGui::PopStyleVar();
 }

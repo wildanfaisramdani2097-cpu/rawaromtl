@@ -1,4 +1,5 @@
 #include "common.h"
+#include <MinHook.h>
 #include <mmsystem.h>
 #include <fstream>
 #include <vector>
@@ -18,7 +19,7 @@ static bool IsDead(uint8_t* p) {
     int state = At<int>((uintptr_t)p + 0x530);
     return At<float>((uintptr_t)p + 0x540) <= 0.f || state == 54 || state == 55;
 }
-struct Fx { V3 pos; float age; int type; bool live; };
+struct Fx { V3 pos; float age; int type; bool live; uint8_t* victim; };
 static Fx fxs[MAX_FX];
 struct Step { V3 pos; float age; };
 static Step steps[24]; static int stepNext;
@@ -32,7 +33,7 @@ static float bannerTime, density = 1.f, clockT;
 static void Play(int type) {
     if (!cfg.sound) return;
     PlaySoundA(nullptr, nullptr, 0);   // hentikan dulu sebelum buffer diubah
-    std::ifstream f(assetDir + "fx" + std::to_string(type + 1) + ".wav", std::ios::binary);
+    std::ifstream f(assetDir + "fx" + std::to_string(type < 4 ? type + 1 : 4) + ".wav", std::ios::binary);
     wav.assign(std::istreambuf_iterator<char>(f), {});
     if (wav.size() <= 44) return;
     for (size_t i = 44; i + 1 < wav.size(); i += 2) {
@@ -41,13 +42,13 @@ static void Play(int type) {
     PlaySoundA(wav.data(), nullptr, SND_MEMORY | SND_ASYNC | SND_NODEFAULT);
 }
 
-static void Spawn(V3 p, int type) {
+static void Spawn(V3 p, int type, uint8_t* victim = nullptr) {
     int slot = 0;
     for (int i = 0; i < MAX_FX; ++i) {
         if (!fxs[i].live) { slot = i; break; }
         if (fxs[i].age > fxs[slot].age) slot = i;
     }
-    fxs[slot] = {p, 0.f, type, true};
+    fxs[slot] = {p, 0.f, type, true, victim};
     Play(type);
 }
 
@@ -88,9 +89,9 @@ void UpdateEffects(float dt) {
         float x = q.x - mine_pos.x, y = q.y - mine_pos.y, l = sqrtf(x*x + y*y);
         return l < 60 && (l < 2 || (x*fwd.x + y*fwd.y) / l > .9f);
     };
-    auto kill = [&](V3 at, bool mine) {
+    auto kill = [&](V3 at, bool mine, uint8_t* victim = nullptr) {
         ++deaths; if (mine) ++mineCount;
-        if (cfg.enabled && (mine || !cfg.onlyMine)) { Spawn(at, PickFx()); bannerTime = 1.8f; }
+        if (cfg.enabled && (mine || !cfg.onlyMine)) { Spawn(at, PickFx(), victim); bannerTime = 1.8f; }
     };
     for (int i = 0; i < pool->size && i < 512; ++i) {
         auto& e = seen[i];
@@ -110,7 +111,7 @@ void UpdateEffects(float dt) {
             kill(e.pos, true); e.hit = 99;
         }
         e.hit = (shotAge < .25f && aimed(now)) ? 0 : e.hit + dt;
-        if (e.alive && dead) kill(now, At<uint8_t*>((uintptr_t)p + 0x764) == me || e.hit < 2.f);
+        if (e.alive && dead) kill(now, At<uint8_t*>((uintptr_t)p + 0x764) == me || e.hit < 2.f, p);
         e.flag = flag; e.alive = !dead; e.pos = now;
     }
     V3 pos = PedPos(me);
@@ -227,6 +228,72 @@ static void Chain(V3 from, V3 to, uint32_t col) {
         Torus(solid, from + d * ((i + .5f) / n), dir * .16f, ((i & 1) ? w : u) * .085f, .028f, col, 8, 4);
 }
 
+// ===== Tangan Neraka =====
+static float Sink(float t) { return t < .45f ? 0 : (t - .45f) / .55f * 1.6f; }
+
+// Skin asli korban digambar turun ke tanah: hanya matriks animasi saat render, lalu dikembalikan
+static void (__fastcall* oPedRender)(uint8_t*, void*);
+static void __fastcall HookPedRender(uint8_t* ped, void* edx) {
+    float sink = 0;
+    for (auto& f : fxs) if (f.live && f.type == 4 && f.victim == ped && IsDead(ped)) sink = Sink(f.age / cfg.duration) * cfg.scale;
+    uint8_t* clump = At<uint8_t*>((uintptr_t)ped + 0x18);
+    uint8_t* hier = sink > 0 && clump ? ((uint8_t*(__cdecl*)(void*))0x734A40)(clump) : nullptr;
+    int n = hier ? At<int>((uintptr_t)hier + 4) : 0;
+    uintptr_t mats = hier ? At<uintptr_t>((uintptr_t)hier + 8) : 0;
+    if (!mats || n < 1 || n > 64) { oPedRender(ped, edx); return; }
+    float old[64];
+    for (int i = 0; i < n; ++i) { float& z = At<float>(mats + i*64 + 0x38); old[i] = z; z -= sink; }
+    oPedRender(ped, edx);
+    for (int i = 0; i < n; ++i) At<float>(mats + i*64 + 0x38) = old[i];
+}
+static void HookPedOnce(uint8_t* me) {
+    static bool done;
+    if (done) return;
+    done = true;
+    void* render = (*(void***)me)[18];            // CEntity::Render
+    if (MH_CreateHook(render, (void*)HookPedRender, (void**)&oPedRender) == MH_OK) MH_EnableHook(render);
+}
+
+static void BoneHand(V3 root, V3 wrist, V3 toward, float curl, float s, uint32_t bone) {
+    V3 f = Norm({toward.x, toward.y, 0}), side = Cross(f, {0,0,1});
+    Tube(solid, root + side*(.05f*s), wrist + side*(.04f*s), .035f*s, bone, 5);     // dua tulang lengan
+    Tube(solid, root - side*(.05f*s), wrist - side*(.04f*s), .03f*s, bone, 5);
+    Sphere(solid, wrist, .075f*s, bone, 8, 5);
+    for (int i = 0; i < 5; ++i) {                  // 4 jari + jempol
+        float off = i < 4 ? (i - 1.5f) * .07f : .2f;
+        V3 p = wrist + side*(off*s);
+        float bend = .15f + curl*.5f;
+        for (int k = 0; k < 3; ++k) {
+            float ang = 1.35f - bend*(k+1);
+            V3 q = p + (f*cosf(ang) + V3{0,0,sinf(ang)} + side*(off*.6f)) * ((.17f - k*.035f) * s);
+            Tube(solid, p, q, (.028f - k*.005f)*s, bone, 5);
+            Sphere(solid, q, (.033f - k*.006f)*s, bone, 6, 4);
+            p = q;
+        }
+    }
+}
+static void HellHands(const Fx& f, float t, float a, float s) {
+    V3 c = f.victim && IsDead(f.victim) ? PedPos(f.victim) : f.pos;
+    V3 ground{c.x, c.y, f.pos.z - .97f};
+    float rise = t < .3f ? t/.3f : 1, curl = t < .3f ? 0 : t < .45f ? (t-.3f)/.15f : 1, sink = Sink(t);
+    for (int i = 0; i < 20; ++i) {                 // lubang gelap dan api
+        float g = i*.314f, h = (.3f + .35f*fabsf(sinf(clockT*8 + i*1.9f)))*s*rise;
+        V3 e0{cosf(g)*1.2f*s, sinf(g)*1.2f*s, .02f}, e1{cosf(g+.314f)*1.2f*s, sinf(g+.314f)*1.2f*s, .02f};
+        Tri(solid, ground + V3{0,0,.02f}, ground + e0*rise, ground + e1*rise, Rgb(.12f, 0, 0, a*.85f));
+        Tri(glow, ground + e0, ground + e1, ground + (e0+e1)*.5f + V3{0,0,h}, Rgb(1, .3f, .03f, a*.55f));
+    }
+    Ring(ground + V3{0,0,.05f}, 1.25f*s*rise, Rgb(1,.15f,.02f,a), .05f, clockT);
+    uint32_t bone = Rgb(.9f, .85f, .7f, a);
+    for (int i = 0; i < 5; ++i) {
+        float g = i*1.2566f + .4f, reach = (1.f - .55f*curl)*.95f*s;
+        V3 root = ground + V3{cosf(g)*.95f*s, sinf(g)*.95f*s, -.35f};
+        float height = (.3f + (i&1)*.3f) * rise * s - sink*.75f;
+        V3 wrist = ground + V3{cosf(g)*reach, sinf(g)*reach, height};
+        BoneHand(root, wrist, c - wrist, curl, s, bone);
+    }
+    if (!f.victim) Figure(c - V3{0,0,sink*s}, s, Col(a*.8f));   // preview: figur pengganti
+}
+
 static void DrawOne(const Fx& f) {
     float t = f.age / cfg.duration, s = cfg.scale;
     float a = t > .8f ? (1-t)*5 : 1, rise = t < .55f ? t/.55f : 1;
@@ -279,6 +346,7 @@ static void DrawOne(const Fx& f) {
         }
         Figure(p + V3{0,0,rise*.5f}, s, Col(a*.75f));
         break; }
+    case 4: HellHands(f, t, a, s); break;
     default: {
         for (int i = 0; i < 4; ++i)
             Ring(p + V3{0,0,2.2f*s}, (.35f + i*.3f)*s*rise, Col(a, i*.1f), .045f, clockT*((i&1) ? 2 : -2));
@@ -311,7 +379,9 @@ static void Cosmetics() {
 }
 
 void RenderWorld() {
-    if (!At<uint8_t*>(0xB6F5F0)) return;
+    uint8_t* me = At<uint8_t*>(0xB6F5F0);
+    if (!me) return;
+    HookPedOnce(me);
     Cosmetics();
     for (auto& f : fxs) if (f.live) DrawOne(f);
     Flush(solid); Flush(glow);
