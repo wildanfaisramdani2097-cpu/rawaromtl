@@ -1,4 +1,8 @@
+#define DIRECTINPUT_VERSION 0x0800
 #include "common.h"
+#include <dinput.h>
+#pragma comment(lib, "dinput8.lib")
+#pragma comment(lib, "dxguid.lib")
 #include <MinHook.h>
 #include "imgui_impl_dx9.h"
 #include "imgui_impl_win32.h"
@@ -6,8 +10,8 @@
 extern IMGUI_IMPL_API LRESULT ImGui_ImplWin32_WndProcHandler(HWND, UINT, WPARAM, LPARAM);
 using PresentFn = HRESULT(__stdcall*)(IDirect3DDevice9*, const RECT*, const RECT*, HWND, const RGNDATA*);
 using ResetFn = HRESULT(__stdcall*)(IDirect3DDevice9*, D3DPRESENT_PARAMETERS*);
-using MouseFn = void(__fastcall*)(void*, void*);
-static PresentFn oPresent; static ResetFn oReset; static MouseFn oMouse;
+using StateFn = HRESULT(__stdcall*)(IDirectInputDevice8A*, DWORD, LPVOID);
+static PresentFn oPresent; static ResetFn oReset; static StateFn oState;
 static WNDPROC oWndProc; static bool ready, menu; static HMODULE self;
 
 // Perintah chat: dikenali dari ketikan, lalu Enter diganti Esc agar tidak terkirim ke server
@@ -28,12 +32,38 @@ static LRESULT CALLBACK WndProc(HWND h, UINT m, WPARAM w, LPARAM l) {
         }
     }
     if (m == WM_KILLFOCUS) typed.clear();
-    if (ready) ImGui_ImplWin32_WndProcHandler(h, m, w, l);
+    if (ready && !(m >= WM_MOUSEFIRST && m <= WM_MOUSELAST)) ImGui_ImplWin32_WndProcHandler(h, m, w, l);
     if (menu && ((m >= WM_MOUSEFIRST && m <= WM_MOUSELAST) || (m >= WM_KEYFIRST && m <= WM_KEYLAST && m != WM_KEYUP))) return 0;
     return CallWindowProcA(oWndProc, h, m, w, l);
 }
 
-static void __fastcall HookMouse(void* pad, void* edx) { if (!menu) oMouse(pad, edx); }
+// Mouse dibaca langsung dari DirectInput (GTA mengunci kursor Windows)
+static float mx, my, wheel;
+static bool down[2], clicked[2], wasOpen;
+static HRESULT __stdcall HookState(IDirectInputDevice8A* dev, DWORD size, LPVOID data) {
+    HRESULT hr = oState(dev, size, data);
+    if (menu && SUCCEEDED(hr) && data && (size == sizeof(DIMOUSESTATE) || size == sizeof(DIMOUSESTATE2))) {
+        DIMOUSESTATE* m = (DIMOUSESTATE*)data;   // awal struktur keduanya sama
+        mx += m->lX; my += m->lY; wheel += m->lZ / 120.f;
+        for (int i = 0; i < 2; ++i) {
+            down[i] = (m->rgbButtons[i] & 0x80) != 0;
+            clicked[i] |= down[i];
+        }
+        ZeroMemory(data, size);                  // game tidak menerima input: kamera diam
+    }
+    return hr;
+}
+static void FeedMouse() {
+    ImGuiIO& io = ImGui::GetIO();
+    if (menu && !wasOpen) { mx = io.DisplaySize.x / 2; my = io.DisplaySize.y / 2; wheel = 0; }
+    wasOpen = menu;
+    if (!menu) return;
+    mx = mx < 0 ? 0 : mx > io.DisplaySize.x ? io.DisplaySize.x : mx;
+    my = my < 0 ? 0 : my > io.DisplaySize.y ? io.DisplaySize.y : my;
+    io.AddMousePosEvent(mx, my);
+    for (int i = 0; i < 2; ++i) { io.AddMouseButtonEvent(i, down[i] || clicked[i]); clicked[i] = false; }
+    if (wheel != 0) { io.AddMouseWheelEvent(0, wheel); wheel = 0; }
+}
 
 static HRESULT __stdcall HookPresent(IDirect3DDevice9* dev, const RECT* a, const RECT* b, HWND c, const RGNDATA* d) {
     if (!ready) {
@@ -47,6 +77,7 @@ static HRESULT __stdcall HookPresent(IDirect3DDevice9* dev, const RECT* a, const
     }
     if (ready && dev->TestCooperativeLevel() == D3D_OK) {   // lewati saat Alt+Tab
         ImGui_ImplDX9_NewFrame(); ImGui_ImplWin32_NewFrame();
+        FeedMouse();
         ImGui::GetIO().MouseDrawCursor = menu;
         ImGui::NewFrame();
         bool paused = *(uint8_t*)0xBA67A4 != 0;
@@ -75,7 +106,14 @@ static DWORD WINAPI Init(LPVOID) {
     if (MH_Initialize() != MH_OK) return 0;
     MH_CreateHook(vt[17], (void*)HookPresent, (void**)&oPresent);
     MH_CreateHook(vt[16], (void*)HookReset, (void**)&oReset);
-    MH_CreateHook((void*)0x53F3C0, (void*)HookMouse, (void**)&oMouse);
+    IDirectInput8A* di = nullptr; IDirectInputDevice8A* mouse = nullptr;   // hanya untuk mengambil alamat fungsi
+    if (SUCCEEDED(DirectInput8Create(GetModuleHandleA(nullptr), DIRECTINPUT_VERSION, IID_IDirectInput8A, (void**)&di, nullptr))) {
+        if (SUCCEEDED(di->CreateDevice(GUID_SysMouse, &mouse, nullptr))) {
+            MH_CreateHook((*(void***)mouse)[9], (void*)HookState, (void**)&oState);
+            mouse->Release();
+        }
+        di->Release();
+    }
     MH_EnableHook(MH_ALL_HOOKS);
     return 0;
 }
