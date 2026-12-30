@@ -5,9 +5,7 @@
 #pragma comment(lib, "dxguid.lib")
 #include <MinHook.h>
 #include "imgui_impl_dx9.h"
-#include "imgui_impl_win32.h"
 
-extern IMGUI_IMPL_API LRESULT ImGui_ImplWin32_WndProcHandler(HWND, UINT, WPARAM, LPARAM);
 using PresentFn = HRESULT(__stdcall*)(IDirect3DDevice9*, const RECT*, const RECT*, HWND, const RGNDATA*);
 using ResetFn = HRESULT(__stdcall*)(IDirect3DDevice9*, D3DPRESENT_PARAMETERS*);
 using StateFn = HRESULT(__stdcall*)(IDirectInputDevice8A*, DWORD, LPVOID);
@@ -32,7 +30,6 @@ static LRESULT CALLBACK WndProc(HWND h, UINT m, WPARAM w, LPARAM l) {
         }
     }
     if (m == WM_KILLFOCUS) typed.clear();
-    if (ready && !(m >= WM_MOUSEFIRST && m <= WM_MOUSELAST)) ImGui_ImplWin32_WndProcHandler(h, m, w, l);
     if (menu && ((m >= WM_MOUSEFIRST && m <= WM_MOUSELAST) || (m >= WM_KEYFIRST && m <= WM_KEYLAST && m != WM_KEYUP))) return 0;
     return CallWindowProcA(oWndProc, h, m, w, l);
 }
@@ -65,18 +62,31 @@ static void FeedMouse() {
     if (wheel != 0) { io.AddMouseWheelEvent(0, wheel); wheel = 0; }
 }
 
+// Ukuran layar dan waktu diisi sendiri, tanpa backend Win32 (ia membaca kursor Windows)
+static void FrameInfo(IDirect3DDevice9* dev) {
+    ImGuiIO& io = ImGui::GetIO();
+    IDirect3DSurface9* bb = nullptr; D3DSURFACE_DESC desc;
+    if (SUCCEEDED(dev->GetBackBuffer(0, 0, D3DBACKBUFFER_TYPE_MONO, &bb))) {
+        if (SUCCEEDED(bb->GetDesc(&desc))) io.DisplaySize = ImVec2((float)desc.Width, (float)desc.Height);
+        bb->Release();
+    }
+    static ULONGLONG last = GetTickCount64();
+    ULONGLONG now = GetTickCount64();
+    io.DeltaTime = now > last ? (now - last) / 1000.f : 1.f / 60;
+    last = now;
+}
 static HRESULT __stdcall HookPresent(IDirect3DDevice9* dev, const RECT* a, const RECT* b, HWND c, const RGNDATA* d) {
     if (!ready) {
         D3DDEVICE_CREATION_PARAMETERS p;
         if (SUCCEEDED(dev->GetCreationParameters(&p))) {
             ImGui::CreateContext(); ImGui::GetIO().IniFilename = nullptr; SetupStyle();
-            ImGui_ImplWin32_Init(p.hFocusWindow); ImGui_ImplDX9_Init(dev);
+            ImGui_ImplDX9_Init(dev);
             oWndProc = (WNDPROC)SetWindowLongPtrA(p.hFocusWindow, GWLP_WNDPROC, (LONG_PTR)WndProc);
             ready = true;
         }
     }
     if (ready && dev->TestCooperativeLevel() == D3D_OK) {   // lewati saat Alt+Tab
-        ImGui_ImplDX9_NewFrame(); ImGui_ImplWin32_NewFrame();
+        ImGui_ImplDX9_NewFrame(); FrameInfo(dev);
         FeedMouse();
         ImGui::GetIO().MouseDrawCursor = menu;
         ImGui::NewFrame();
