@@ -22,7 +22,9 @@ struct Fx { V3 pos; float age; int type; bool live; };
 static Fx fxs[MAX_FX];
 struct Step { V3 pos; float age; };
 static Step steps[24]; static int stepNext;
-static struct { uint8_t flag; bool alive; } seen[512];
+static struct { uint8_t flag; bool alive; float hit; V3 pos; } seen[512];
+static float shotAge = 99;
+static int deaths, mineCount;                 // penghitung diagnosa
 static uint8_t* lastPlayer;
 static std::vector<char> wav;
 static float bannerTime, density = 1.f, clockT;
@@ -76,16 +78,40 @@ void UpdateEffects(float dt) {
         for (auto& s : steps) s.age = 99;
         if (!me || !pool) return;
     }
+    // SA-MP sering tidak mengisi "penyerang terakhir", jadi dicatat juga siapa yang kita tembak
+    bool firing = (GetAsyncKeyState(VK_LBUTTON) & 0x8000) && !ImGui::GetIO().MouseDrawCursor;
+    shotAge = firing ? 0 : shotAge + dt;
+    V3 mine_pos = PedPos(me);
+    uint8_t* mat = At<uint8_t*>((uintptr_t)me + 0x14);
+    V3 fwd = mat ? At<V3>((uintptr_t)mat + 0x10) : V3{0, 1, 0};
+    auto aimed = [&](V3 q) {                      // musuh di depan pemain, maks. 60 m
+        float x = q.x - mine_pos.x, y = q.y - mine_pos.y, l = sqrtf(x*x + y*y);
+        return l < 60 && (l < 2 || (x*fwd.x + y*fwd.y) / l > .9f);
+    };
+    auto kill = [&](V3 at, bool mine) {
+        ++deaths; if (mine) ++mineCount;
+        if (cfg.enabled && (mine || !cfg.onlyMine)) { Spawn(at, PickFx()); bannerTime = 1.8f; }
+    };
     for (int i = 0; i < pool->size && i < 512; ++i) {
+        auto& e = seen[i];
         uint8_t flag = pool->flags[i];
         uint8_t* p = pool->objects + i * PED_SIZE;
-        if ((flag & 0x80) || p == me) { seen[i].alive = false; continue; }
-        bool dead = IsDead(p);
-        if (cfg.enabled && seen[i].alive && seen[i].flag == flag && dead &&
-            (!cfg.onlyMine || At<uint8_t*>((uintptr_t)p + 0x764) == me)) {
-            Spawn(PedPos(p), PickFx()); bannerTime = 1.8f;
+        bool gone = (flag & 0x80) || p == me || (e.alive && e.flag != flag);
+        if (gone) {                               // server FFA kadang langsung menghapus korban
+            if (e.alive && e.hit < .8f) kill(e.pos, true);
+            e.alive = false;
+            if ((flag & 0x80) || p == me) continue;
         }
-        seen[i] = {flag, !dead};
+        V3 now = PedPos(p);
+        bool dead = IsDead(p);
+        if (!e.alive) e.hit = 99;
+        float x = now.x - e.pos.x, y = now.y - e.pos.y;
+        if (e.alive && e.hit < .8f && !dead && x*x + y*y > 225) {   // langsung respawn di tempat lain
+            kill(e.pos, true); e.hit = 99;
+        }
+        e.hit = (shotAge < .25f && aimed(now)) ? 0 : e.hit + dt;
+        if (e.alive && dead) kill(now, At<uint8_t*>((uintptr_t)p + 0x764) == me || e.hit < 2.f);
+        e.flag = flag; e.alive = !dead; e.pos = now;
     }
     V3 pos = PedPos(me);
     static V3 last;
@@ -295,6 +321,10 @@ void RenderWorld() {
 void DrawEffects(ImDrawList* d, float dt) {
     for (auto& s : steps) s.age += dt;
     for (auto& f : fxs) if (f.live && (f.age += dt) >= cfg.duration) f.live = false;
+    if (ImGui::GetIO().MouseDrawCursor) {
+        std::string info = "Kematian terdeteksi: " + std::to_string(deaths) + " | milik saya: " + std::to_string(mineCount);
+        d->AddText({20, ImGui::GetIO().DisplaySize.y * .6f}, IM_COL32(255, 220, 80, 255), info.c_str());
+    }
     if (bannerTime > 0 && cfg.banner) {
         bannerTime -= dt;
         const char* text = "ELIMINATED";
