@@ -99,6 +99,10 @@ static HRESULT __stdcall HookPresent(IDirect3DDevice9* dev, const RECT* a, const
     }
     return oPresent(dev, a, b, c, d);
 }
+// Gambar efek di dalam pass 3D game
+void RenderWorld();
+static void (__cdecl* oEffects)();
+static void __cdecl HookEffects() { oEffects(); RenderWorld(); }
 static HRESULT __stdcall HookReset(IDirect3DDevice9* dev, D3DPRESENT_PARAMETERS* pp) {
     if (ready) ImGui_ImplDX9_InvalidateDeviceObjects();
     return oReset(dev, pp);   // objek dibuat ulang otomatis pada NewFrame berikutnya
@@ -124,6 +128,7 @@ static DWORD WINAPI Init(LPVOID) {
         }
         di->Release();
     }
+    MH_CreateHook((void*)0x53E170, (void*)HookEffects, (void**)&oEffects);
     MH_EnableHook(MH_ALL_HOOKS);
     return 0;
 }

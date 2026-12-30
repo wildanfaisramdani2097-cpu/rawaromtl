@@ -18,13 +18,6 @@ static bool IsDead(uint8_t* p) {
     int state = At<int>((uintptr_t)p + 0x530);
     return At<float>((uintptr_t)p + 0x540) <= 0.f || state == 54 || state == 55;
 }
-static bool Project(V3 w, ImVec2& out) {
-    using Fn = bool(__cdecl*)(const V3&, V3*, float*, float*, bool, bool);
-    V3 s; float a, b;
-    if (!((Fn)0x70CE30)(w, &s, &a, &b, false, false)) return false;
-    out = {s.x, s.y}; return true;
-}
-
 struct Fx { V3 pos; float age; int type; bool live; };
 static Fx fxs[MAX_FX];
 struct Step { V3 pos; float age; };
@@ -102,142 +95,213 @@ void UpdateEffects(float dt) {
     }
 }
 
-static ImU32 Col(float alpha, float hueShift = 0) {
+// ===== Render 3D asli: RenderWare Immediate Mode (ada kedalaman, tertutup tembok) =====
+struct Vtx { V3 p, n; uint32_t c; float u, v; };       // RxObjSpace3DVertex (36 byte)
+static_assert(sizeof(Vtx) == 36, "vertex");
+struct Batch { std::vector<Vtx> v; std::vector<uint16_t> i; };
+static Batch solid, glow;
+
+static V3 operator-(V3 a, V3 b) { return {a.x-b.x, a.y-b.y, a.z-b.z}; }
+static V3 operator*(V3 a, float s) { return {a.x*s, a.y*s, a.z*s}; }
+static V3 Cross(V3 a, V3 b) { return {a.y*b.z-a.z*b.y, a.z*b.x-a.x*b.z, a.x*b.y-a.y*b.x}; }
+static V3 Norm(V3 a) { float l = sqrtf(a.x*a.x+a.y*a.y+a.z*a.z); return l > 1e-5f ? a * (1/l) : V3{0,0,1}; }
+
+static uint32_t Rgb(float r, float g, float b, float a) {
+    a = a < 0 ? 0 : a > 1 ? 1 : a;
+    return ((uint32_t)(a*255) << 24) | ((uint32_t)(r*255) << 16) | ((uint32_t)(g*255) << 8) | (uint32_t)(b*255);
+}
+static uint32_t Col(float a, float hue = 0) {
     float r = cfg.color[0], g = cfg.color[1], b = cfg.color[2];
-    if (cfg.rainbow) ImGui::ColorConvertHSVtoRGB(fmodf(clockT * 0.25f + hueShift, 1.f), 0.8f, 1.f, r, g, b);
-    return ImGui::ColorConvertFloat4ToU32({r, g, b, alpha < 0 ? 0 : alpha > 1 ? 1 : alpha});
+    if (cfg.rainbow) ImGui::ColorConvertHSVtoRGB(fmodf(clockT*.25f + hue, 1.f), .8f, 1.f, r, g, b);
+    return Rgb(r, g, b, a);
 }
-static void Line(ImDrawList* d, V3 a, V3 b, ImU32 c, float w = 2.f) {
-    ImVec2 p, q;
-    if (!Project(a, p) || !Project(b, q)) return;
-    d->AddLine(p, q, (c & 0x00FFFFFF) | ((c >> 26) << 24), w * 4);  // glow
-    d->AddLine(p, q, c, w);
+static void Rs(int state, int value) {
+    using Fn = int(__cdecl*)(int, void*);
+    uintptr_t engine = At<uintptr_t>(0xC97B24);
+    At<Fn>(engine + 0x20)(state, (void*)(intptr_t)value);
 }
-static void Ring(ImDrawList* d, V3 c, float r, ImU32 col, int n = 24, float rot = 0) {
-    for (int i = 0; i < n; ++i) {
-        float a = rot + i * 6.2832f / n, b = rot + (i + 1) * 6.2832f / n;
-        Line(d, c + V3{cosf(a)*r, sinf(a)*r, 0}, c + V3{cosf(b)*r, sinf(b)*r, 0}, col);
+static void Flush(Batch& b) {
+    using Transform = void*(__cdecl*)(Vtx*, unsigned, void*, unsigned);
+    using Render = int(__cdecl*)(int, uint16_t*, int);
+    using End = int(__cdecl*)();
+    if (b.v.empty()) return;
+    bool add = &b == &glow;
+    Rs(1, 0); Rs(6, 1); Rs(8, add ? 0 : 1); Rs(12, 1); Rs(10, 5); Rs(11, add ? 2 : 6); Rs(20, 1);
+    if (((Transform)0x7EF450)(b.v.data(), (unsigned)b.v.size(), nullptr, 0)) {
+        ((Render)0x7EF550)(3, b.i.data(), (int)b.i.size());
+        ((End)0x7EF520)();
+    }
+    Rs(8, 1); Rs(11, 6); Rs(20, 2);
+    b.v.clear(); b.i.clear();
+}
+static void Tri(Batch& out, V3 a, V3 b, V3 c, uint32_t col) {
+    if (out.v.size() > 1500) Flush(out);
+    V3 n = Norm(Cross(b - a, c - a));
+    if (&out == &solid) {                              // bayangan sederhana agar berbentuk
+        float k = .45f + .55f * fabsf(n.x*.4f + n.y*.3f + n.z*.86f);
+        col = (col & 0xFF000000) | ((uint32_t)(((col>>16)&255)*k) << 16) |
+              ((uint32_t)(((col>>8)&255)*k) << 8) | (uint32_t)((col&255)*k);
+    }
+    for (V3 p : {a, b, c}) { out.i.push_back((uint16_t)out.v.size()); out.v.push_back({p, n, col, 0, 0}); }
+}
+static void Quad(Batch& o, V3 a, V3 b, V3 c, V3 d, uint32_t col) { Tri(o, a, b, c, col); Tri(o, a, c, d, col); }
+static void Tube(Batch& o, V3 a, V3 b, float r, uint32_t col, int sides = 6) {
+    V3 dir = Norm(b - a), u = Norm(Cross(dir, fabsf(dir.z) < .9f ? V3{0,0,1} : V3{1,0,0})), w = Cross(dir, u);
+    for (int i = 0; i < sides; ++i) {
+        float p = i * 6.2832f / sides, q = (i+1) * 6.2832f / sides;
+        V3 x = (u*cosf(p) + w*sinf(p)) * r, y = (u*cosf(q) + w*sinf(q)) * r;
+        Quad(o, a + x, a + y, b + y, b + x, col);
     }
 }
-static void Orb(ImDrawList* d, V3 w, float px, ImU32 c) {
-    ImVec2 p;
-    if (Project(w, p)) { d->AddCircleFilled(p, px * 2.2f, c & 0x30FFFFFF); d->AddCircleFilled(p, px, c); }
+// cincin tebal; ax dan ay menentukan bidangnya (dipakai juga untuk mata rantai)
+static void Torus(Batch& o, V3 c, V3 ax, V3 ay, float thick, uint32_t col, int seg = 12, int sides = 5) {
+    V3 up = Norm(Cross(ax, ay));
+    auto P = [&](int i, int j) {
+        float a = i * 6.2832f / seg, b = j * 6.2832f / sides;
+        V3 ring = ax * cosf(a) + ay * sinf(a);
+        return c + ring + Norm(ring) * (cosf(b) * thick) + up * (sinf(b) * thick);
+    };
+    for (int i = 0; i < seg; ++i) for (int j = 0; j < sides; ++j)
+        Quad(o, P(i,j), P(i+1,j), P(i+1,j+1), P(i,j+1), col);
 }
-// Representasi karakter: figur hologram (bukan salinan model ped)
-static void Figure(ImDrawList* d, V3 o, float s, ImU32 c) {
-    auto P = [&](float x, float z) { return o + V3{x * s, 0, z * s}; };
-    Line(d, P(0,0), P(0,.6f), c, 7); Orb(d, P(0,.85f), 9 * s, c);
-    Line(d, P(0,.5f), P(-.45f,.05f), c, 4); Line(d, P(0,.5f), P(.45f,.05f), c, 4);
-    Line(d, P(0,0), P(-.22f,-.8f), c, 5); Line(d, P(0,0), P(.22f,-.8f), c, 5);
+static void Ring(V3 c, float r, uint32_t col, float thick = .03f, float rot = 0, Batch& o = glow) {
+    Torus(o, c, {cosf(rot)*r, sinf(rot)*r, 0}, {-sinf(rot)*r, cosf(rot)*r, 0}, thick, col, 24, 4);
 }
-static void Skull(ImDrawList* d, V3 w, float r, ImU32 c) {
-    ImVec2 p, q;
-    if (!Project(w, p) || !Project(w + V3{0, 0, r}, q)) return;
-    float s = fabsf(p.y - q.y); if (s < 3) return;
-    d->AddCircleFilled(p, s, c);
-    d->AddRectFilled({p.x - s*.55f, p.y + s*.5f}, {p.x + s*.55f, p.y + s*1.3f}, c, s*.2f);
-    ImU32 k = IM_COL32(10, 0, 20, 230);
-    d->AddCircleFilled({p.x - s*.4f, p.y}, s*.27f, k); d->AddCircleFilled({p.x + s*.4f, p.y}, s*.27f, k);
-    d->AddTriangleFilled({p.x, p.y + s*.3f}, {p.x - s*.14f, p.y + s*.6f}, {p.x + s*.14f, p.y + s*.6f}, k);
+static void Sphere(Batch& o, V3 c, float r, uint32_t col, int seg = 10, int rows = 7) {
+    auto P = [&](int i, int j) {
+        float a = i * 6.2832f / seg, b = -1.5708f + j * 3.1416f / rows;
+        return c + V3{cosf(a)*cosf(b)*r, sinf(a)*cosf(b)*r, sinf(b)*r};
+    };
+    for (int i = 0; i < seg; ++i) for (int j = 0; j < rows; ++j)
+        Quad(o, P(i,j), P(i+1,j), P(i+1,j+1), P(i,j+1), col);
 }
-static void Chain(ImDrawList* d, V3 top, V3 end, ImU32 c) {
-    for (int i = 0; i < 16; ++i) {           // mata rantai selang-seling
-        float t = (i + .5f) / 16;
-        V3 m{top.x + (end.x-top.x)*t, top.y + (end.y-top.y)*t, top.z + (end.z-top.z)*t};
-        ImVec2 p;
-        if (!Project(m, p)) continue;
-        ImVec2 q;
-        if (!Project(m + V3{0, 0, .16f}, q)) continue;
-        float h = fabsf(p.y - q.y) + 2;
-        d->AddEllipse(p, {(i & 1) ? h*.25f : h*.6f, h}, c, 0, 12, h*.28f + 1);
+static void Spark(V3 c, float r, uint32_t col) { Sphere(glow, c, r, col, 4, 2); }
+// figur 3D (bukan salinan model ped)
+static void Figure(V3 o, float s, uint32_t c) {
+    auto P = [&](float x, float z) { return o + V3{x*s, 0, z*s}; };
+    Tube(solid, P(0,0), P(0,.6f), .17f*s, c, 8); Sphere(solid, P(0,.85f), .17f*s, c);
+    for (float side : {-1.f, 1.f}) {
+        Tube(solid, P(.17f*side,.55f), P(.5f*side,.05f), .065f*s, c);
+        Tube(solid, P(.1f*side,0), P(.22f*side,-.85f), .085f*s, c);
     }
+}
+static void Skull(V3 c, float r, uint32_t col, V3 face) {
+    V3 f = Norm({face.x, face.y, 0}), right = Cross(f, {0,0,1});
+    Sphere(solid, c, r, col);
+    Sphere(solid, c + f * (r*.25f) + V3{0,0,-r*.75f}, r*.58f, col);
+    uint32_t dark = Rgb(.05f, 0, .1f, (col >> 24) / 255.f);
+    for (float side : {-1.f, 1.f})
+        Sphere(solid, c + f * (r*.82f) + right * (r*.38f*side) + V3{0,0,-r*.08f}, r*.26f, dark, 8, 5);
+}
+static void Chain(V3 from, V3 to, uint32_t col) {
+    V3 d = to - from; float len = sqrtf(d.x*d.x + d.y*d.y + d.z*d.z);
+    int n = (int)(len / .24f); if (n > 34) n = 34; if (n < 1) return;
+    V3 dir = Norm(d), u = Norm(Cross(dir, {0,0,1})), w = Cross(dir, u);
+    for (int i = 0; i < n; ++i)
+        Torus(solid, from + d * ((i + .5f) / n), dir * .16f, ((i & 1) ? w : u) * .085f, .028f, col, 8, 4);
 }
 
-static void DrawOne(ImDrawList* d, const Fx& f) {
+static void DrawOne(const Fx& f) {
     float t = f.age / cfg.duration, s = cfg.scale;
-    float a = t > .8f ? (1 - t) * 5 : 1, rise = t < .55f ? t / .55f : 1;
-    V3 p = f.pos, ground = p + V3{0, 0, -.95f};
-    ImU32 c = Col(a), soft = Col(a * .45f, .1f);
-    Ring(d, ground, (.3f + rise * 1.5f) * s, c, 32, clockT);
-    int n = (int)(36 * density);
+    float a = t > .8f ? (1-t)*5 : 1, rise = t < .55f ? t/.55f : 1;
+    V3 p = f.pos, ground = p + V3{0,0,-.95f};
+    uint32_t c = Col(a), soft = Col(a*.35f, .1f);
+    Ring(ground, (.3f + rise*1.5f) * s, c, .05f, clockT);
+    int n = (int)(30 * density);
     for (int i = 0; i < n; ++i) {
-        float ph = fmodf(f.age * .6f + i * .137f, 1.f), ang = i * 2.4f + f.age;
-        Orb(d, ground + V3{cosf(ang)*(.4f + ph)*s, sinf(ang)*(.4f + ph)*s, ph * 2.8f * s}, 2.5f, soft);
+        float ph = fmodf(f.age*.6f + i*.137f, 1.f), ang = i*2.4f + f.age;
+        Spark(ground + V3{cosf(ang)*(.4f+ph)*s, sinf(ang)*(.4f+ph)*s, ph*2.8f*s}, .045f, soft);
     }
     switch (f.type) {
-    case 0: {                                    // rantai turun, lalu mengangkat figur
-        float down = t < .25f ? t / .25f : 1, lift = t < .25f ? 0 : (t - .25f) / .75f * 3.f;
-        V3 body = p + V3{0, 0, lift};
-        ImU32 red = IM_COL32(235, 35, 45, (int)(255 * (a < 0 ? 0 : a)));
+    case 0: {
+        float down = t < .25f ? t/.25f : 1, lift = t < .25f ? 0 : (t-.25f)/.75f * 3.f;
+        V3 body = p + V3{0,0,lift};
+        uint32_t red = Rgb(.95f, .12f, .15f, a), flame = Rgb(1, .1f, .05f, a*.4f);
         for (int i = 0; i < 4; ++i) {
-            float g = i * 1.5708f + .78f;
-            V3 top = p + V3{cosf(g)*2.2f*s, sinf(g)*2.2f*s, 7.f};
-            V3 hit = body + V3{cosf(g)*.2f, sinf(g)*.2f, .2f};
-            Chain(d, top, {top.x + (hit.x-top.x)*down, top.y + (hit.y-top.y)*down, top.z + (hit.z-top.z)*down}, red);
+            float g = i*1.5708f + .78f;
+            V3 top = p + V3{cosf(g)*2.4f*s, sinf(g)*2.4f*s, 7.f};
+            V3 hit = body + V3{cosf(g)*.2f, sinf(g)*.2f, .25f};
+            Chain(top, top + (hit - top) * down, red);
         }
-        if (down >= 1) { Figure(d, body, 1.15f * s, c); Ring(d, body + V3{0,0,.2f}, .45f*s, red, 16); }
+        for (int i = 0; i < 18; ++i) {                   // api merah di tanah
+            float g = i*.349f, h = (.35f + .3f * fabsf(sinf(clockT*9 + i*1.7f))) * s;
+            V3 base = ground + V3{cosf(g)*1.3f*s, sinf(g)*1.3f*s, 0}, side{-sinf(g)*.2f, cosf(g)*.2f, 0};
+            Tri(glow, base - side, base + side, base + V3{0,0,h*1.6f}, flame);
+        }
+        if (down >= 1) { Figure(body, 1.15f*s, c); Ring(body + V3{0,0,.25f}, .3f*s, red, .045f); }
         break; }
-    case 1: {                                    // piramida + sinar
-        ImU32 gold = IM_COL32(255, 196, 60, (int)(255 * (a < 0 ? 0 : a)));
-        float r = 1.6f * s; V3 apex = ground + V3{0, 0, 2.4f * s * rise};
+    case 1: {
+        uint32_t gold = Rgb(1, .77f, .23f, a), face = Rgb(1, .7f, .15f, a*.22f);
+        float r = 1.6f*s; V3 apex = ground + V3{0,0,2.4f*s*rise};
         V3 b[4] = {ground+V3{r,0,0}, ground+V3{0,r,0}, ground+V3{-r,0,0}, ground+V3{0,-r,0}};
         for (int i = 0; i < 4; ++i) {
-            ImVec2 x, y, z;
-            if (Project(b[i], x) && Project(b[(i+1)%4], y) && Project(apex, z))
-                d->AddTriangleFilled(x, y, z, (gold & 0x00FFFFFF) | (((gold >> 24) / 5) << 24));
-            Line(d, b[i], b[(i+1)%4], gold); Line(d, b[i], apex, gold);
+            Tri(glow, b[i], b[(i+1)%4], apex, face);
+            Tube(solid, b[i], b[(i+1)%4], .035f, gold); Tube(solid, b[i], apex, .035f, gold);
         }
-        if (rise >= 1) { Line(d, apex, apex + V3{0,0,6}, gold, 4); Ring(d, apex + V3{0,0,1.5f}, .6f*s, gold); }
+        if (rise >= 1) {
+            Tube(glow, apex, apex + V3{0,0,6}, .07f, gold); Sphere(glow, apex, .2f*s, gold);
+            Ring(apex + V3{0,0,1.5f}, .6f*s, gold); Ring(apex + V3{0,0,2.6f}, .9f*s, gold);
+        }
         break; }
-    case 2: {                                    // kubus neon
-        float r = .8f * s, h = 2.3f * s * rise;
-        V3 q[4] = {{-r,-r,0}, {r,-r,0}, {r,r,0}, {-r,r,0}};
+    case 2: {
+        float r = .8f*s, h = 2.3f*s*rise;
+        V3 q[4] = {{-r,-r,0}, {r,-r,0}, {r,r,0}, {-r,r,0}}, up{0,0,h};
         for (int i = 0; i < 4; ++i) {
             V3 lo = ground + q[i], nx = ground + q[(i+1)%4];
-            Line(d, lo, nx, c); Line(d, lo + V3{0,0,h}, nx + V3{0,0,h}, c); Line(d, lo, lo + V3{0,0,h}, c);
+            Tube(solid, lo, nx, .035f, c); Tube(solid, lo+up, nx+up, .035f, c); Tube(solid, lo, lo+up, .035f, c);
+            Quad(glow, lo, nx, nx+up, lo+up, Col(a*.12f));
         }
-        Figure(d, p + V3{0, 0, rise * .5f}, s, soft);
+        Figure(p + V3{0,0,rise*.5f}, s, Col(a*.75f));
         break; }
-    default:                                     // portal + tengkorak
+    default: {
         for (int i = 0; i < 4; ++i)
-            Ring(d, p + V3{0, 0, 2.2f * s}, (.35f + i * .3f) * s * rise, Col(a, i * .1f), 24, clockT * (i & 1 ? 2 : -2));
-        Skull(d, p + V3{0, 0, rise * 2.2f * s}, .45f * s, c);
+            Ring(p + V3{0,0,2.2f*s}, (.35f + i*.3f)*s*rise, Col(a, i*.1f), .045f, clockT*((i&1) ? 2 : -2));
+        uint8_t* me = At<uint8_t*>(0xB6F5F0);
+        Skull(p + V3{0,0,rise*2.2f*s}, .42f*s, c, me ? PedPos(me) - p : V3{0,1,0});
+        }
     }
 }
 
-static void Cosmetics(ImDrawList* d, float dt) {
+static void Cosmetics() {
     uint8_t* me = At<uint8_t*>(0xB6F5F0);
     if (!me || IsDead(me)) return;
     V3 p = PedPos(me);
     if (cfg.aura) for (int i = 0; i < 3; ++i) {
-        float ph = fmodf(clockT * .5f + i / 3.f, 1.f);
-        Ring(d, p + V3{0, 0, -.95f + ph * 1.9f}, .55f, Col(1 - ph, i * .2f));
+        float ph = fmodf(clockT*.5f + i/3.f, 1.f);
+        Ring(p + V3{0,0,-.95f + ph*1.9f}, .55f, Col((1-ph)*.7f, i*.2f), .025f);
     }
     if (cfg.wpnAura && At<uint8_t>((uintptr_t)me + 0x718) > 0) {
         using Bone = void(__thiscall*)(void*, V3*, unsigned, bool);
         V3 hand; ((Bone)0x5E4280)(me, &hand, 24, false);
-        Orb(d, hand, 5, Col(.8f));
-        for (int i = 0; i < 6; ++i) Orb(d, hand + V3{cosf(clockT*4+i)*.18f, sinf(clockT*4+i)*.18f, sinf(clockT*3+i*2)*.12f}, 2, Col(.9f));
+        Sphere(glow, hand, .11f, Col(.35f));
+        for (int i = 0; i < 6; ++i) Spark(hand + V3{cosf(clockT*4+i)*.18f, sinf(clockT*4+i)*.18f, sinf(clockT*3+i*2)*.12f}, .025f, Col(.9f));
     }
     if (cfg.pet) {
         V3 q = p + V3{cosf(clockT)*1.1f, sinf(clockT)*1.1f, .7f + sinf(clockT*2.5f)*.12f};
-        if (cfg.pet == 1) Skull(d, q, .18f, Col(.95f)); else Orb(d, q, 9, Col(.95f));
+        if (cfg.pet == 1) Skull(q, .17f, Col(1), p - q);
+        else { Sphere(solid, q, .11f, Col(1)); Sphere(glow, q, .22f, Col(.3f)); }
     }
-    for (auto& s : steps) if (s.age < 1.5f) { s.age += dt; Ring(d, s.pos, .1f + s.age * .25f, Col(1 - s.age / 1.5f), 12); }
+    for (auto& s : steps) if (s.age < 1.5f) Ring(s.pos, .1f + s.age*.25f, Col(1 - s.age/1.5f), .02f);
 }
 
+void RenderWorld() {
+    if (!At<uint8_t*>(0xB6F5F0)) return;
+    Cosmetics();
+    for (auto& f : fxs) if (f.live) DrawOne(f);
+    Flush(solid); Flush(glow);
+}
+
+// Dipanggil sekali per frame dari Present: waktu efek dan tulisan ELIMINATED
 void DrawEffects(ImDrawList* d, float dt) {
-    Cosmetics(d, dt);
-    for (auto& f : fxs) if (f.live) {
-        DrawOne(d, f); f.age += dt;
-        if (f.age >= cfg.duration) f.live = false;
-    }
+    for (auto& s : steps) s.age += dt;
+    for (auto& f : fxs) if (f.live && (f.age += dt) >= cfg.duration) f.live = false;
     if (bannerTime > 0 && cfg.banner) {
         bannerTime -= dt;
         const char* text = "ELIMINATED";
         float size = 42, w = ImGui::GetFont()->CalcTextSizeA(size, 9999, 0, text).x;
         ImVec2 at{(ImGui::GetIO().DisplaySize.x - w) / 2, ImGui::GetIO().DisplaySize.y * .18f};
-        d->AddText(nullptr, size, {at.x + 3, at.y + 3}, IM_COL32_BLACK, text);
-        d->AddText(nullptr, size, at, Col(bannerTime), text);
+        ImU32 col = ImGui::ColorConvertFloat4ToU32({cfg.color[0], cfg.color[1], cfg.color[2], bannerTime > 1 ? 1.f : bannerTime < 0 ? 0.f : bannerTime});
+        d->AddText(nullptr, size, {at.x+3, at.y+3}, IM_COL32_BLACK, text);
+        d->AddText(nullptr, size, at, col, text);
     }
 }
