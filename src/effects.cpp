@@ -262,6 +262,15 @@ static void Skull(V3 c, float r, uint32_t col, V3 face) {
     Sphere(solid, c, r, col);
     Sphere(solid, c + f * (r*.25f) + V3{0,0,-r*.75f}, r*.58f, col);
     uint32_t dark = Rgb(.05f, 0, .1f, (col >> 24) / 255.f);
+    for (float side : {-1.f, 1.f}) {                  // tanduk dan mata menyala
+        V3 a0 = c + right*(r*.62f*side) + V3{0,0,r*.62f}, a1 = a0 + right*(r*.55f*side) + V3{0,0,r*.35f};
+        Cone(solid, a0, a1, r*.22f, r*.14f, col, 10); Cone(solid, a1, a1 + V3{0,0,r*.65f}, r*.14f, .004f, col, 10);
+        Spark(c + f*(r*1.12f) + right*(r*.38f*side), r*.07f, Rgb(1,.2f,.05f,1));
+    }
+    for (int i = -3; i <= 3; ++i) {                  // gigi
+        V3 q = c + f*(r*(.83f - .012f*i*i)) + right*(r*.12f*i) + V3{0,0,-r*.86f};
+        Cone(solid, q, q + V3{0,0,-r*.24f}, r*.055f, r*.02f, Rgb(.95f,.93f,.85f,1), 6);
+    }
     for (float side : {-1.f, 1.f})
         Sphere(solid, c + f * (r*.82f) + right * (r*.38f*side) + V3{0,0,-r*.08f}, r*.26f, dark, 8, 5);
 }
@@ -284,7 +293,12 @@ static float Offset(const Fx& f) {
     if (f.type == 2) return Ease((t - .2f) / .5f) * .7f;
     if (f.type == 4) return -Sink(t) * cfg.scale;
     if (f.type == 7) return -Ease((t - .86f) / .12f) * 1.3f;
-    if (f.type == 6) { float x = (t - .42f) / .45f; x = x < 0 ? 0 : x > 1 ? 1 : x; return .45f*Ease((t - .2f) / .2f) - x*x*3.2f; }
+    if (f.type == 6) {
+        static const float k[][2] = {{.2f,0}, {.33f,1.2f}, {.4f,.1f}, {.52f,1.7f}, {.62f,1.65f}, {.85f,-3.2f}};
+        float z = 0;
+        for (int i = 5; i >= 0; --i) if (t >= k[i][0]) { z = i == 5 ? k[5][1] : k[i][1] + (k[i+1][1] - k[i][1])*Ease((t - k[i][0])/(k[i+1][0] - k[i][0])); break; }
+        return z;
+    }
     if (f.type == 5) return Ease((t - .2f) / .75f) * 4.5f;
     return 0;
 }
@@ -415,6 +429,15 @@ static void Cosmetics() {
     uint8_t* me = At<uint8_t*>(0xB6F5F0);
     if (!me || IsDead(me)) return;
     V3 p = PedPos(me);
+    if (cfg.aura) {                                   // lingkaran rune di tanah
+        V3 g = p + V3{0,0,-.94f};
+        Ring(g, .75f, Col(.8f), .012f); Ring(g, .62f, Col(.5f), .006f);
+        for (int i = 0; i < 24; ++i) {
+            float q = i*.2618f + clockT*.6f;
+            V3 x = g + V3{cosf(q)*.64f, sinf(q)*.64f, 0}, y = g + V3{cosf(q + .09f*(i%3))*.73f, sinf(q + .09f*(i%3))*.73f, 0};
+            Tube(glow, x, y, .007f, Col(.8f, i*.02f), 3);
+        }
+    }
     if (cfg.aura == 1) for (int i = 0; i < 3; ++i) {
         float ph = fmodf(clockT*.5f + i/3.f, 1.f);
         Ring(p + V3{0,0,-.95f + ph*1.9f}, .55f, Col((1-ph)*.7f, i*.2f), .025f);
@@ -428,14 +451,29 @@ static void Cosmetics() {
         const unsigned id[] = {5, 32, 34, 3, 24, 22, 42, 44, 1, 54, 52, 5};
         for (int i = 0; i < 11; ++i) Bolt(BonePos(me, id[i]), BonePos(me, id[i+1]), Col(.9f, i*.05f), i*3.1f);
     }
-    if (cfg.wpnAura && At<uint8_t>((uintptr_t)me + 0x718) > 0) {
-        V3 hand = BonePos(me, 24);
-        if (cfg.wpnAura == 1) {
-            Sphere(glow, hand, .11f, Col(.35f));
-            for (int i = 0; i < 6; ++i) Spark(hand + V3{cosf(clockT*4+i)*.18f, sinf(clockT*4+i)*.18f, sinf(clockT*3+i*2)*.12f}, .025f, Col(.9f));
-        } else for (int i = 0; i < 4; ++i) {
-            V3 q = hand + V3{cosf(i*1.57f + clockT*3)*.14f, sinf(i*1.57f + clockT*3)*.14f, 0};
-            if (cfg.wpnAura == 2) Fire(q, .09f, i*2.f); else Bolt(hand, q + V3{0,0,.15f*sinf(clockT*5+i)}, Col(1), i*5.f);
+    int slot = At<uint8_t>((uintptr_t)me + 0x718);
+    uint8_t* mh = cfg.wpnAura && slot > 0 && slot <= 9 ? ((uint8_t*(__cdecl*)(void*))0x734A40)(At<uint8_t*>((uintptr_t)me + 0x18)) : nullptr;
+    if (mh) {
+        int n = At<int>((uintptr_t)mh + 4); float* mats = At<float*>((uintptr_t)mh + 8); uint8_t* info = At<uint8_t*>((uintptr_t)mh + 0x10);
+        static const float LEN[10] = {0, .75f, .3f, .85f, .55f, .9f, 1.15f, 1.1f, .14f, .2f};
+        for (int i = 0; mats && info && i < n && i < 64; ++i) {
+            if (At<int>((uintptr_t)info + i*16) != 24) continue;
+            V3 hand = *(V3*)(mats + i*16 + 12), dir = Norm(*(V3*)(mats + i*16));      // sumbu tangan = arah laras
+            V3 u = Norm(Cross(dir, fabsf(dir.z) < .9f ? V3{0,0,1} : V3{1,0,0})), v = Cross(dir, u);
+            V3 a = hand - dir*.06f, b = hand + dir*LEN[slot], prev[2] = {a, a};
+            for (int k = 0; k <= 24; ++k) {
+                float q = k/24.f, ang = q*16 - clockT*7;
+                V3 core = a + (b - a)*q;
+                for (int e = 0; e < 2; ++e) {
+                    V3 x = core + (u*cosf(ang + e*3.14f) + v*sinf(ang + e*3.14f))*.085f;
+                    if (k && cfg.wpnAura == 1) Tube(glow, prev[e], x, .008f, Col(.9f, q*.2f), 4);
+                    prev[e] = x;
+                }
+                if (k % 3 == 0 && cfg.wpnAura == 2) Fire(core, .055f, k*1.3f);
+                if (k % 4 == 0) Soft(glow, core, .14f, Col(.16f));
+            }
+            if (cfg.wpnAura == 3) for (int k = 0; k < 4; ++k) Bolt(a + (b - a)*(k*.25f), a + (b - a)*(k*.25f + .25f) + u*(.05f*sinf(clockT*30 + k)), Col(1), k*5.f);
+            Spark(b, .03f, Col(1));
         }
     }
     if (cfg.pet) {
@@ -576,6 +614,11 @@ static void Coffin(V3 feet, V3 fwd, float t, float a, float s) {
 }
 
 static V3 Facing(int slot);
+static float posed[8][64*16]; static int posedN[8], posedIds[8][64];
+static V3 BoneOf(int slot, int id, V3 other) {      // posisi tulang klon setelah animasi
+    for (int i = 0; i < posedN[slot]; ++i) if (posedIds[slot][i] == id) return *(V3*)(posed[slot] + i*16 + 12);
+    return other;
+}
 static void DrawOne(const Fx& f) {
     float t = f.age / cfg.duration, s = cfg.scale;
     float a = t > .8f ? (1-t)*5 : 1, rise = t < .55f ? t/.55f : 1;
@@ -612,6 +655,11 @@ static void DrawOne(const Fx& f) {
         for (int i = 0; i < 4; ++i) {
             Tri(glow, b[i], b[(i+1)%4], apex, face);
             Tube(solid, b[i], b[(i+1)%4], .035f, gold); Tube(solid, b[i], apex, .035f, gold);
+            for (int row = 1; row < 9; ++row) {                  // susunan batu bata emas
+                float k = row/9.f; V3 l = b[i] + (apex - b[i])*k, r = b[(i+1)%4] + (apex - b[(i+1)%4])*k;
+                Tube(solid, l, r, .009f, gold, 4);
+                for (int c = 0; c < 9 - row; ++c) { float u = (c + (row & 1 ? .5f : .25f))/(9 - row); V3 x = l + (r - l)*u; Tube(solid, x, x + (apex - b[i])*(1/9.f), .006f, gold, 3); }
+            }
         }
         if (rise >= 1) {
             Tube(glow, apex, apex + V3{0,0,6}, .07f, gold); Sphere(glow, apex, .2f*s, gold);
@@ -641,7 +689,7 @@ static void DrawOne(const Fx& f) {
         break; }
     case 5: {                                      // tali menarik korban ke langit
         V3 base = f.victim && IsDead(f.victim) ? PedPos(f.victim) : p;
-        V3 top = p + V3{0,0,9}, neck = base + V3{0,0,Offset(f) + .15f};
+        V3 top = p + V3{0,0,9}, neck = BoneOf((int)(&f - fxs), 4, base + V3{0,0,Offset(f) + .55f});
         V3 end = top + (neck - top) * Ease(t/.2f);
         uint32_t rope = Rgb(.78f, .6f, .34f, a);
         lampPos = top;
@@ -654,7 +702,8 @@ static void DrawOne(const Fx& f) {
                 prev = q;
             }
         }
-        Torus(solid, end, {.26f*s, 0, 0}, {0, .26f*s, 0}, .035f, rope, 32, 10);
+        Torus(solid, end, {.12f, 0, 0}, {0, .12f, 0}, .028f, rope, 24, 8);
+        for (int i = 1; i <= 4; ++i) Torus(solid, end + V3{0,0,.035f*i}, {.04f, 0, 0}, {0, .04f, 0}, .018f, rope, 10, 6);   // simpul
         for (int i = 0; i < 3; ++i) Ring(top + V3{0,0,-i*.25f}, (.5f + i*.3f)*s, Rgb(1,.85f,.4f,a*.8f), .03f, clockT);
         Soft(glow, top, 1.6f*s, Rgb(1,.85f,.45f,a*.6f));
         lampPos = {0,0,-1000};
@@ -724,8 +773,33 @@ static void Rotate(float* m, V3 pivot, V3 k, float ang) {      // putar satu tul
     }
 }
 
+// IK dua tulang: tangan diletakkan tepat di sasaran, tidak menembus badan
+static void Align(const Pose& p, float* m, int first, int last, V3 pivot, V3 from, V3 to, float weight) {
+    V3 a = Norm(from), b = Norm(to), axis = Cross(a, b);
+    float s = sqrtf(axis.x*axis.x + axis.y*axis.y + axis.z*axis.z), c = a.x*b.x + a.y*b.y + a.z*b.z;
+    if (s < 1e-4f) return;
+    for (int i = 0; i < p.n; ++i)
+        if (p.ids[i] >= first && p.ids[i] <= last) Rotate(m + i*16, pivot, axis*(1/s), atan2f(s, c)*weight);
+}
+static void Reach(const Pose& p, float* m, int upper, V3 target, V3 pole, float weight) {
+    auto at = [&](int id) { for (int i = 0; i < p.n; ++i) if (p.ids[i] == id) return *(V3*)(m + i*16 + 12); return p.base; };
+    auto len = [](V3 v) { return sqrtf(v.x*v.x + v.y*v.y + v.z*v.z); };
+    V3 S = at(upper), E = at(upper+1), H = at(upper+2), d = target - S;
+    float a = len(E - S), b = len(H - E), dist = len(d);
+    if (a < .01f || b < .01f || dist < .01f) return;
+    if (dist > a + b - .005f) dist = a + b - .005f;
+    V3 dir = Norm(d);
+    float x = (a*a - b*b + dist*dist) / (2*dist), h = sqrtf(fmaxf(0, a*a - x*x));
+    V3 side = Norm(pole - dir*(pole.x*dir.x + pole.y*dir.y + pole.z*dir.z));
+    Align(p, m, upper, upper+4, S, E - S, dir*x + side*h, weight);
+    E = at(upper+1); H = at(upper+2);
+    Align(p, m, upper+1, upper+4, E, H - E, target - E, weight);
+}
 static void DrawClone(const Fx& f, const Pose& p) {
+    int slot = (int)(&f - fxs);
+    posedN[slot] = 0;
     if (p.n < 1) return;
+    float t = f.age / cfg.duration;
     uint8_t* clump = GetClone(p.model);
     uint8_t* h = Hier(clump);
     if (!h || At<int>((uintptr_t)h + 4) != p.n) return;
@@ -733,70 +807,114 @@ static void DrawClone(const Fx& f, const Pose& p) {
     uint8_t* frame = At<uint8_t*>((uintptr_t)clump + 4);
     if (!out || !frame) return;
     cloneState = "klon tampil";
-    static float m[64*16];
+    float* m = posed[slot];
     memcpy(m, p.m, p.n * 64);
     auto pos = [&](int id) { for (int i = 0; i < p.n; ++i) if (p.ids[i] == id) return *(V3*)(m + i*16 + 12); return p.base; };
-    float t = f.age / cfg.duration, act = Ease((t - .18f) / .2f), w = f.age * 9;
-    V3 left = Norm(pos(32) - pos(22)); left.z = 0; left = Norm(left);
-    V3 armAxis = Cross(left, {0,0,1});
-    auto bend = [&](int first, int last, V3 axis, float ang) {   // rantai tulang first..last
+    float age = f.type == 2 ? fminf(f.age, .56f*cfg.duration) : f.age;   // kubus: beku saat pecah
+    float act = Ease((t - .18f) / .2f), w = age * 9;
+    V3 left = pos(32) - pos(22); left.z = 0; left = Norm(left);
+    V3 up{0,0,1}, fwd = Cross(left, up);
+    auto bend = [&](int first, int last, V3 axis, float ang) {
         V3 pivot = pos(first);
         for (int i = 0; i < p.n; ++i) if (p.ids[i] >= first && p.ids[i] <= last) Rotate(m + i*16, pivot, axis, ang);
     };
-    int style = f.type == 7 ? 5 : f.type == 6 ? 0 : styles[&f - fxs];
-    auto arms = [&](float l, float r) { bend(32, 36, armAxis, act*l); bend(22, 26, armAxis * -1.f, act*r); };
+    auto arms = [&](float l, float r) { bend(32, 36, fwd, act*l); bend(22, 26, fwd * -1.f, act*r); };
     auto legs = [&](float l, float r) { bend(41, 44, left, act*l); bend(51, 54, left, act*r); };
+    auto hands = [&](V3 L, V3 R, float k) {
+        Reach(p, m, 32, L, left - up*.8f + fwd*.3f, k);
+        Reach(p, m, 22, R, left*-1.f - up*.8f + fwd*.3f, k);
+    };
     float spin = 0, lean = 0; V3 shake{0, 0, 0};
+    int style = f.type == 7 ? 5 : f.type == 5 ? 6 : f.type == 6 ? 7 : f.type == 4 || f.type == 2 ? 0 : styles[slot];
     switch (style) {
     case 0:                                            // meronta
         arms(1.9f + .5f*sinf(w), 1.9f + .5f*sinf(w+2));
         bend(33, 36, left, -act*(.5f + .4f*sinf(w*1.3f))); bend(23, 26, left, -act*(.5f + .4f*sinf(w*1.3f+2)));
         legs(.6f*sinf(w*.8f), -.6f*sinf(w*.8f)); bend(42, 44, left, act*.6f); bend(4, 8, left, -act*.35f);
         break;
-    case 1:                                            // melayang, tangan terbentang
-        arms(1.55f + .08f*sinf(w*.2f), 1.55f + .08f*sinf(w*.2f)); legs(.08f, -.05f);
-        bend(4, 8, left, -act*.6f); spin = act*sinf(f.age*.9f)*1.2f; break;
+    case 1:                                            // melayang
+        arms(1.55f, 1.55f); legs(.08f, -.05f); bend(4, 8, left, -act*.6f); spin = act*sinf(f.age*.9f)*1.2f; break;
     case 2:                                            // tersetrum
         arms(.9f + .7f*sinf(w*5), .9f + .7f*sinf(w*6+1)); legs(.4f*sinf(w*5.5f), .4f*sinf(w*4.7f));
-        bend(4, 8, left, act*.4f*sinf(w*7));
-        shake = {act*.05f*sinf(w*9), act*.05f*sinf(w*11), 0}; break;
-    case 3:                                            // terhempas telentang
-        arms(2.4f, 2.1f + .2f*sinf(w*.5f)); legs(-.5f, -.15f); bend(42, 44, left, act*.9f);
-        lean = -act*1.35f; break;
-    case 5: {                                          // pegang dada lalu rebah ke peti
-        float grab = Ease((t - .1f) / .2f);
-        auto at = [&](int a0, int a1, V3 axis, float ang) { bend(a0, a1, axis, grab*ang); };
-        at(32, 36, left, -.45f); at(22, 26, left, -.45f);
-        at(33, 36, left, -1.9f); at(23, 26, left, -1.9f);
-        at(33, 36, armAxis, -.95f); at(23, 26, armAxis * -1.f, -.95f);
-        at(4, 8, left, .45f*(1 - Ease((t - .42f) / .2f)));
-        float fall = Ease((t - .42f) / .2f), buckle = grab*(1 - fall);
+        bend(4, 8, left, act*.4f*sinf(w*7)); shake = {act*.05f*sinf(w*9), act*.05f*sinf(w*11), 0}; break;
+    case 3:
+        arms(2.4f, 2.1f); legs(-.5f, -.15f); bend(42, 44, left, act*.9f); lean = -act*1.35f; break;
+    case 5: {                                          // peti: tangan bersilang X di dada, lalu rebah
+        float grab = Ease((t - .1f) / .22f), fall = Ease((t - .42f) / .2f), buckle = grab*(1 - fall);
+        V3 chest = (pos(32) + pos(22))*.5f - up*.13f;
+        hands(chest - left*.13f + fwd*.19f + up*.03f, chest + left*.13f + fwd*.25f, grab);
+        bend(4, 8, left, .35f*grab*(1 - fall));
         bend(41, 44, left, -.35f*buckle); bend(51, 54, left, -.35f*buckle);
         bend(42, 44, left, .65f*buckle); bend(52, 54, left, .65f*buckle);
-        lean = -1.5708f*fall*fall*(3 - 2*fall);
+        lean = -1.5708f*fall; break; }
+    case 6: {                                          // tercekik: tangan mencoba membuka tali
+        legs(.7f*sinf(w*1.2f), -.7f*sinf(w*1.2f)); bend(42, 44, left, act*(.5f + .4f*sinf(w*1.2f))); bend(52, 54, left, act*(.5f - .4f*sinf(w*1.2f)));
+        bend(4, 8, left, -act*.3f);
+        V3 neck = pos(4) + fwd*.12f + up*(.04f*sinf(w*2.3f));
+        hands(neck + left*(.09f + .03f*sinf(w*2)), neck - left*(.09f + .03f*sinf(w*2 + 1)) - up*.03f, act);
+        spin = sinf(f.age*1.7f)*.9f*act; break; }
+    case 7: {                                          // malaikat palsu: gagal terbang
+        float flying = (t > .2f && t < .56f) ? 1.f : 0.f;
+        if (flying > 0) { arms(1.5f + 1.f*sinf(w*2.5f), 1.5f + 1.f*sinf(w*2.5f)); legs(.8f*sinf(w*1.8f), -.8f*sinf(w*1.8f)); }
+        else if (t >= .62f) { arms(2.7f + .2f*sinf(w*3), 2.7f + .2f*sinf(w*3+1)); legs(.5f*sinf(w*2), -.5f*sinf(w*2)); }
+        else bend(4, 8, left, .4f*act);
         break; }
-    default:                                           // terpelintir pusaran
+    default:                                           // pusaran
         arms(1.2f + .3f*sinf(w), 2.6f); legs(.35f, -.35f); bend(52, 54, left, act*1.1f);
         spin = Ease((t - .18f) / .8f)*14.f; break;
     }
+    if (f.type == 2 && t > .42f && t < .56f) shake = {.06f*sinf(f.age*90), .06f*sinf(f.age*77), 0};
     float raise = f.type == 7 ? .22f*Ease((t - .42f) / .2f) : lean != 0 ? act*.5f : 0;
     V3 off = V3{0, 0, Offset(f) + raise} + shake;
-    V3 pivot = f.type == 7 ? p.base + V3{0,0,-.95f} : p.base;      // peti: rebah bertumpu di kaki
+    V3 pivot = f.type == 7 ? p.base + V3{0,0,-.95f} : p.base;
     for (int i = 0; i < p.n; ++i) {
         Rotate(m + i*16, pivot, left, lean);
-        Rotate(m + i*16, p.base, {0,0,1}, spin);
+        Rotate(m + i*16, p.base, up, spin);
         *(V3*)(m + i*16 + 12) = *(V3*)(m + i*16 + 12) + off;
+        posedIds[slot][i] = p.ids[i];
     }
+    posedN[slot] = p.n;
+    if (f.type == 2 && t >= .56f) return;              // sudah hancur jadi serpihan
     memcpy(out, m, p.n * 64);
     At<V3>((uintptr_t)frame + 0x40) = p.base + off;
-    ((void(__cdecl*)(void*))0x7F0910)(frame);      // RwFrameUpdateObjects
+    ((void(__cdecl*)(void*))0x7F0910)(frame);          // RwFrameUpdateObjects
     Rs(6, 1); Rs(8, 1); Rs(12, 0); Rs(20, 2);
-    // pakai pencahayaan karakter pemain, tanpa ini klon tergambar hitam
     uint8_t* me = At<uint8_t*>(0xB6F5F0);
     void** vt = *(void***)me;
-    bool lit = ((bool(__fastcall*)(void*, void*))vt[19])(me, nullptr);      // SetupLighting
-    ((void*(__cdecl*)(void*))0x749B20)(clump);     // RpClumpRender
-    ((void(__fastcall*)(void*, void*, bool))vt[20])(me, nullptr, lit);      // RemoveLighting
+    bool charred = f.type == 4 && t > .72f;            // tanpa cahaya = hangus hitam
+    bool lit = false;
+    if (!charred) lit = ((bool(__fastcall*)(void*, void*))vt[19])(me, nullptr);
+    ((void*(__cdecl*)(void*))0x749B20)(clump);         // RpClumpRender
+    if (!charred) ((void(__fastcall*)(void*, void*, bool))vt[20])(me, nullptr, lit);
+}
+
+// ===== Api di tubuh (neraka) dan serpihan (kubus) =====
+static void Shard(V3 c, float r, float ang, uint32_t col) {
+    V3 a = c + V3{cosf(ang)*r, sinf(ang)*r, 0}, b = c + V3{cosf(ang+2.1f)*r, sinf(ang+2.1f)*r, r*.4f*sinf(ang)};
+    V3 d = c + V3{cosf(ang+4.2f)*r, 0, sinf(ang+4.2f)*r}, e = c + V3{0, r*.3f, r*cosf(ang)};
+    Tri(solid, a, b, d, col); Tri(solid, a, b, e, col); Tri(solid, b, d, e, col); Tri(solid, d, a, e, col);
+}
+static void BodyFx(const Fx& f, int slot, float t, float a) {
+    float ground = f.pos.z - .95f;
+    for (int i = 0; i < posedN[slot]; ++i) {
+        V3 b = *(V3*)(posed[slot] + i*16 + 12);
+        if (f.type == 4 && t > .3f && b.z > ground) {          // makin turun makin hebat terbakar
+            float k = Ease((t - .3f) / .45f);
+            Fire(b, .06f + .14f*k, i*1.7f);
+            if (i % 4 == 0) { Soft(fade, b + V3{0,0,.5f + fmodf(clockT + i*.3f, 1.f)}, .28f*k, Rgb(.05f,.03f,.03f,.4f*a)); Soft(glow, b, .45f*k, Rgb(1,.3f,0,.18f*a)); }
+        }
+        if (f.type == 2 && t >= .56f) {                        // meledak jadi serpihan, jatuh, memantul
+            float s = (t - .56f) * cfg.duration;
+            for (int j = 0; j < 9; ++j) {
+                float r1 = sinf(i*12.9f + j*78.2f), r2 = sinf(i*39.3f + j*11.1f), r3 = sinf(i*7.7f + j*53.7f);
+                V3 q = b + V3{r1*1.7f*s + r2*.06f, r2*1.7f*s + r3*.06f, (1.6f + r3*1.5f)*s - 4.5f*s*s + r1*.06f};
+                if (q.z < ground + .03f) q.z = ground + .03f + fabsf(sinf(s*9 + j))*.12f*fmaxf(0, 1 - s);
+                Shard(q, .035f + .025f*fabsf(r1), s*9*r2 + j, j % 3 ? Col(a, r1*.08f) : Rgb(.85f,.97f,1,a));
+                if (j == 0) Spark(q, .014f, Col(a*.8f));
+            }
+        }
+    }
+    if (f.type == 2 && t > .55f && t < .7f) Soft(glow, f.pos + V3{0,0,.7f}, 2.6f*(t - .5f)*5, Rgb(.8f,.95f,1,(.7f - t)*6));
 }
 
 static V3 Facing(int slot) {                  // arah hadap dari posisi kedua bahu
@@ -833,7 +951,11 @@ void RenderWorld() {
     uint8_t* me = At<uint8_t*>(0xB6F5F0);
     if (!me) return;
     HookPedOnce(me);
-    for (int i = 0; i < 8; ++i) if (fxs[i].live) DrawClone(fxs[i], fxPose[i]);
+    for (int i = 0; i < 8; ++i) if (fxs[i].live) {
+        DrawClone(fxs[i], fxPose[i]);
+        float t = fxs[i].age / cfg.duration;
+        BodyFx(fxs[i], i, t, t > .85f ? (1 - t)/.15f : 1);
+    }
     Cosmetics();
     for (auto& f : fxs) if (f.live) DrawOne(f);
     Flush(solid); Flush(fade); Flush(glow);
