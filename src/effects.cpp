@@ -25,7 +25,6 @@ struct Step { V3 pos; float age; };
 static Step steps[24]; static int stepNext;
 static struct { uint8_t flag; bool alive; float hit; V3 pos; } seen[512];
 static float shotAge = 99;
-static int deaths, mineCount;                 // penghitung diagnosa
 static uint8_t* lastPlayer;
 static std::vector<char> wav;
 static float bannerTime, density = 1.f, clockT;
@@ -52,8 +51,7 @@ static void Spawn(V3 p, int type, uint8_t* victim = nullptr) {   // victim null 
     }
     fxs[slot] = {p, 0.f, type, true, victim};
     UsePose(slot, victim);
-    static int sound;
-    Play(sound++ % 8);             // suara berbeda tiap kill
+    Play(type);                    // suara mengikuti efek
 }
 
 void PreviewEffect(int type) {
@@ -66,6 +64,8 @@ void PreviewEffect(int type) {
 }
 
 static int PickFx() {
+    static int turn;
+    if (cfg.cycle && !cfg.randomFav) return turn++ % FX_COUNT;
     if (!cfg.randomFav || !cfg.favorites) return cfg.fx;
     int list[FX_COUNT], n = 0;
     for (int i = 0; i < FX_COUNT; ++i) if (cfg.favorites & (1 << i)) list[n++] = i;
@@ -278,7 +278,7 @@ static float Offset(const Fx& f) {
     if (f.type == 0) return Ease((t - .25f) / .75f) * 3.f;
     if (f.type == 1) return Ease((t - .25f) / .6f) * 1.3f;
     if (f.type == 3) return Ease((t - .2f) / .7f) * 2.f;
-    if (f.type == 2) return Ease(t / .6f) * .6f;
+    if (f.type == 2) return Ease((t - .2f) / .5f) * .7f;
     if (f.type == 4) return -Sink(t) * cfg.scale;
     if (f.type == 5) return Ease((t - .2f) / .75f) * 4.5f;
     return 0;
@@ -494,6 +494,7 @@ static Pose snap[512], lastPose, fxPose[8];
 static uint8_t* hidden[8];                     // mayat asli disembunyikan selama klon tampil
 static uint8_t* clones[800];                   // satu klon per model, dipakai ulang
 static const char* cloneState = "belum ada korban";
+static int styles[8];                          // gaya animasi per efek
 
 static uint8_t* Hier(uint8_t* clump) { return clump ? ((uint8_t*(__cdecl*)(void*))0x734A40)(clump) : nullptr; }
 
@@ -555,26 +556,40 @@ static void DrawClone(const Fx& f, const Pose& p) {
     static float m[64*16];
     memcpy(m, p.m, p.n * 64);
     auto pos = [&](int id) { for (int i = 0; i < p.n; ++i) if (p.ids[i] == id) return *(V3*)(m + i*16 + 12); return p.base; };
-    float t = f.age / cfg.duration, act = Ease(t / .25f), w = f.age * 9;
+    float t = f.age / cfg.duration, act = Ease((t - .18f) / .2f), w = f.age * 9;
     V3 left = Norm(pos(32) - pos(22)); left.z = 0; left = Norm(left);
     V3 armAxis = Cross(left, {0,0,1});
     auto bend = [&](int first, int last, V3 axis, float ang) {   // rantai tulang first..last
         V3 pivot = pos(first);
         for (int i = 0; i < p.n; ++i) if (p.ids[i] >= first && p.ids[i] <= last) Rotate(m + i*16, pivot, axis, ang);
     };
-    // meronta: lengan terangkat dan mengepak, siku menekuk, kaki menendang
-    bend(32, 36, armAxis, act * (1.7f + .45f*sinf(w)));
-    bend(22, 26, armAxis * -1.f, act * (1.7f + .45f*sinf(w + 2)));
-    bend(33, 36, left, -act * (.5f + .4f*sinf(w*1.3f)));
-    bend(23, 26, left, -act * (.5f + .4f*sinf(w*1.3f + 2)));
-    bend(41, 44, left, act * .55f*sinf(w*.8f));
-    bend(51, 54, left, -act * .55f*sinf(w*.8f));
-    bend(42, 44, left, act * (.5f + .4f*sinf(w*.8f + 1)));
-    bend(52, 54, left, act * (.5f - .4f*sinf(w*.8f + 1)));
-    bend(4, 8, left, -act * .35f);
-    float spin = f.type == 5 ? sinf(f.age*1.7f)*.9f*act : f.type == 0 || f.type == 3 ? Ease(t)*3.f : 0;
-    V3 off{0, 0, Offset(f)};
+    int style = styles[&f - fxs];
+    auto arms = [&](float l, float r) { bend(32, 36, armAxis, act*l); bend(22, 26, armAxis * -1.f, act*r); };
+    auto legs = [&](float l, float r) { bend(41, 44, left, act*l); bend(51, 54, left, act*r); };
+    float spin = 0, lean = 0; V3 shake{0, 0, 0};
+    switch (style) {
+    case 0:                                            // meronta
+        arms(1.9f + .5f*sinf(w), 1.9f + .5f*sinf(w+2));
+        bend(33, 36, left, -act*(.5f + .4f*sinf(w*1.3f))); bend(23, 26, left, -act*(.5f + .4f*sinf(w*1.3f+2)));
+        legs(.6f*sinf(w*.8f), -.6f*sinf(w*.8f)); bend(42, 44, left, act*.6f); bend(4, 8, left, -act*.35f);
+        break;
+    case 1:                                            // melayang, tangan terbentang
+        arms(1.55f + .08f*sinf(w*.2f), 1.55f + .08f*sinf(w*.2f)); legs(.08f, -.05f);
+        bend(4, 8, left, -act*.6f); spin = act*sinf(f.age*.9f)*1.2f; break;
+    case 2:                                            // tersetrum
+        arms(.9f + .7f*sinf(w*5), .9f + .7f*sinf(w*6+1)); legs(.4f*sinf(w*5.5f), .4f*sinf(w*4.7f));
+        bend(4, 8, left, act*.4f*sinf(w*7));
+        shake = {act*.05f*sinf(w*9), act*.05f*sinf(w*11), 0}; break;
+    case 3:                                            // terhempas telentang
+        arms(2.4f, 2.1f + .2f*sinf(w*.5f)); legs(-.5f, -.15f); bend(42, 44, left, act*.9f);
+        lean = -act*1.35f; break;
+    default:                                           // terpelintir pusaran
+        arms(1.2f + .3f*sinf(w), 2.6f); legs(.35f, -.35f); bend(52, 54, left, act*1.1f);
+        spin = Ease((t - .18f) / .8f)*14.f; break;
+    }
+    V3 off = V3{0, 0, Offset(f) + (lean != 0 ? act*.5f : 0)} + shake;
     for (int i = 0; i < p.n; ++i) {
+        Rotate(m + i*16, p.base, left, lean);
         Rotate(m + i*16, p.base, {0,0,1}, spin);
         *(V3*)(m + i*16 + 12) = *(V3*)(m + i*16 + 12) + off;
     }
@@ -582,7 +597,12 @@ static void DrawClone(const Fx& f, const Pose& p) {
     At<V3>((uintptr_t)frame + 0x40) = p.base + off;
     ((void(__cdecl*)(void*))0x7F0910)(frame);      // RwFrameUpdateObjects
     Rs(6, 1); Rs(8, 1); Rs(12, 0); Rs(20, 2);
+    // pakai pencahayaan karakter pemain, tanpa ini klon tergambar hitam
+    uint8_t* me = At<uint8_t*>(0xB6F5F0);
+    void** vt = *(void***)me;
+    bool lit = ((bool(__fastcall*)(void*, void*))vt[19])(me, nullptr);      // SetupLighting
     ((void*(__cdecl*)(void*))0x749B20)(clump);     // RpClumpRender
+    ((void(__fastcall*)(void*, void*, bool))vt[20])(me, nullptr, lit);      // RemoveLighting
 }
 
 static bool Hidden(uint8_t* ped) {
@@ -592,6 +612,7 @@ static bool Hidden(uint8_t* ped) {
 static void UsePose(int slot, uint8_t* victim) {
     Pool* pool = At<Pool*>(0xB74490);
     hidden[slot] = victim; fxPose[slot].n = 0;
+    static int next; styles[slot] = next++ % 5;
     if (victim && pool) {
         int i = (int)((victim - pool->objects) / PED_SIZE);
         if (i >= 0 && i < 512 && snap[i].n > 0) { fxPose[slot] = lastPose = snap[i]; snap[i].n = 0; }
