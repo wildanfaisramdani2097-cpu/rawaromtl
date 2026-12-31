@@ -288,10 +288,10 @@ static float Sink(float t) { return Ease((t - .45f) / .55f) * 1.7f; }
 // seberapa jauh skin korban digeser vertikal (+ naik, - tenggelam)
 static float Offset(const Fx& f) {
     float t = f.age / cfg.duration;
-    if (f.type == 0) return Ease((t - .25f) / .75f) * 3.f;
-    if (f.type == 1) return Ease((t - .25f) / .6f) * 1.3f;
+    if (f.type == 0) return Ease((t - .2f) / .15f) * (.75f + .45f*fabsf(sinf(f.age*5)));
+    if (f.type == 1) return 0;
     if (f.type == 3) return Ease((t - .2f) / .7f) * 2.f;
-    if (f.type == 2) return Ease((t - .2f) / .5f) * .7f;
+    if (f.type == 2) return 0;
     if (f.type == 4) return Ease((t - .22f) / .1f) * .8f;
     if (f.type == 7) return -Ease((t - .86f) / .12f) * 1.3f;
     if (f.type == 10) return Ease((t - .3f) / .5f) * 4.8f;
@@ -427,32 +427,26 @@ static void Fire(V3 at, float size, float phase) {             // api berlapis +
 }
 static void Wings(uint8_t* me, float t, float a, float s);
 // ===== Aura warna-warni tambahan =====
+static void Shard(V3 c, float r, float ang, uint32_t col);
 static uint32_t Hue(float h, float a) {
     float r, g, b; ImGui::ColorConvertHSVtoRGB(fmodf(fmodf(h, 1.f) + 1, 1.f), .85f, 1.f, r, g, b);
     return Rgb(r, g, b, a);
 }
-static void Dragon(V3 c, float rad, float rise, float size, float speed, float hue) {   // badan bersisik + kepala
-    V3 prev = c;
-    for (int i = 0; i < 46; ++i) {
-        float k = i/45.f, q = clockT*speed - k*5.2f;
-        V3 x = c + V3{cosf(q)*rad, sinf(q)*rad, sinf(q*.55f)*rise};
-        float r = size*(1 - .8f*k);
-        if (i) Tube(solid, prev, x, r, Hue(hue + k*.14f, 1), 8);
-        if (i % 3 == 0) Spark(x + V3{0,0,r*1.4f}, r*.55f, Hue(hue + .12f, .8f));
-        if (i == 0) {
-            Sphere(solid, x, size*1.8f, Hue(hue, 1), 12, 8);
-            V3 f{-sinf(q), cosf(q), 0}, s{cosf(q), sinf(q), 0};
-            for (int e = -1; e <= 1; e += 2) {
-                Cone(solid, x + s*(size*e), x + s*(size*2.4f*e) - f*(size*2) + V3{0,0,size*2.6f}, size*.55f, .003f, Rgb(1,.9f,.6f,1), 8);
-                Spark(x + f*(size*1.7f) + s*(size*.75f*e) + V3{0,0,size*.7f}, size*.35f, Rgb(1,1,.4f,1));
-            }
-            Soft(glow, x + f*(size*2.6f), size*5, Hue(hue + .05f, .6f));
-        }
-        prev = x;
-    }
-}
 static void BodyAura(V3 p) {
-    if (cfg.aura == 5) { Dragon(p, .85f, .7f, .075f, 2.4f, .02f); Soft(glow, p, 1.2f, Rgb(1,.35f,.05f,.14f)); }
+    if (cfg.aura == 5) {                                        // super emas
+        for (int i = 0; i < 26; ++i) { float g = i*.2417f, flick = .65f + .35f*sinf(clockT*14 + i*2.7f);
+            V3 b = p + V3{cosf(g)*.42f, sinf(g)*.42f, -.95f};
+            Flame(b, .2f, 2.5f*flick, i*1.1f, Rgb(1,.78f,.08f,.3f)); if (i % 2) Flame(b, .09f, 1.6f*flick, i*2.f, Rgb(1,.97f,.7f,.4f)); }
+        for (int i = 0; i < 5; ++i) { float g = clockT*9 + i*1.26f;
+            Bolt(p + V3{cosf(g)*.45f, sinf(g)*.45f, sinf(g*.7f)*.8f}, p + V3{cosf(g + 1)*.5f, sinf(g + 1)*.5f, sinf(g*1.3f)*.8f}, Rgb(.75f,.9f,1,.95f), i*7.f); }
+        for (int i = 0; i < 18; ++i) { float ph = fmodf(clockT*.5f + i*.618f, 1.f), g = i*2.4f;
+            Shard(p + V3{cosf(g)*(.8f + .4f*ph), sinf(g)*(.8f + .4f*ph), -.9f + ph*2}, .045f*(1 - ph), clockT*4 + i, Rgb(.45f,.36f,.22f,1)); }
+        Soft(glow, p, 1.7f, Rgb(1,.8f,.1f,.25f));
+    }
+    if (cfg.aura) for (int i = 0; i < 22; ++i) {                // bintik cahaya naik untuk semua aura
+        float ph = fmodf(clockT*.4f + i*.618f, 1.f), g = i*2.4f + clockT;
+        Spark(p + V3{cosf(g)*.6f, sinf(g)*.6f, -.9f + ph*2.2f}, .012f*(1 - ph), Hue(i*.045f + clockT*.15f, 1 - ph));
+    }
     if (cfg.aura == 6) {                                        // galaksi
         for (int i = 0; i < 140; ++i) {
             float q = i*2.4f + clockT*(.5f + (i % 5)*.12f), r = .4f + fmodf(i*.137f, 1.f);
@@ -504,15 +498,12 @@ static void WeaponExtra(V3 a, V3 b, V3 u, V3 v) {
         Tube(glow, a, tip, .022f, Rgb(1,1,1,.95f), 8); Tube(glow, a, tip, .055f, Hue(clockT*.2f, .5f), 10); Tube(glow, a, tip, .1f, Hue(clockT*.2f, .18f), 10);
         for (int i = 0; i < 18; ++i) { float ph = fmodf(clockT*1.7f + i*.618f, 1.f); Spark(a + d*fmodf(i*.29f, 1.f) + u*(sinf(i*5.f)*ph*.2f) + v*(cosf(i*3.f)*ph*.2f), .012f, Hue(clockT*.2f + .1f, 1 - ph)); }
     }
-    if (cfg.wpnAura == 5) {                                     // naga melilit
-        V3 prev = a;
-        for (int i = 0; i <= 40; ++i) {
-            float k = i/40.f, along = fmodf(clockT*.6f, 1.f)*.3f + k*.8f, q = along*17 - clockT*5;
-            V3 x = a + d*along + (u*cosf(q) + v*sinf(q))*.08f;
-            if (i) Tube(solid, prev, x, .006f + .018f*k, Hue(.28f + k*.2f, 1), 6);
-            prev = x;
-        }
-        Sphere(solid, prev, .035f, Hue(.48f, 1), 10, 7); Spark(prev + Norm(d)*.06f, .03f, Rgb(1,.9f,.3f,1));
+    if (cfg.wpnAura == 5) {                                     // galaksi di senjata
+        Tube(glow, a, b, .03f, Rgb(.75f,.55f,1,.7f), 8);
+        for (int i = 0; i < 60; ++i) { float k = fmodf(i*.618f + clockT*.12f, 1.f), g = i*2.4f + clockT*(2 + i%4), r = .04f + .13f*fmodf(i*.29f, 1.f);
+            Spark(a + d*k + (u*cosf(g) + v*sinf(g))*r, .008f + .008f*fabsf(sinf(clockT*5 + i)), Hue(.55f + fmodf(i*.017f, .35f), 1)); }
+        for (int i = 0; i < 6; ++i) Soft(glow, a + d*(i/5.f), .2f, Hue(.62f + i*.04f, .22f));
+        V3 tip = b + Norm(d)*.1f; Sphere(solid, tip, .035f, Rgb(.1f,0,.2f,1), 10, 7); Ring(tip, .075f, Rgb(1,.7f,1,1), .007f, clockT*4);
     }
     if (cfg.wpnAura == 6) {                                     // es dan embun
         for (int i = 0; i < 12; ++i) {
@@ -604,11 +595,6 @@ static void Cosmetics() {
             Spark(b, .03f, Col(1));
             WeaponExtra(a, b, u, v);
         }
-    }
-    if (cfg.pet) {
-        V3 q = p + V3{cosf(clockT)*1.1f, sinf(clockT)*1.1f, .7f + sinf(clockT*2.5f)*.12f};
-        if (cfg.pet == 1) Skull(q, .17f, Col(1), p - q);
-        else { Sphere(solid, q, .11f, Col(1)); Sphere(glow, q, .22f, Col(.3f)); }
     }
     if (cfg.steps == 2) { Fire(BonePos(me, 44), .14f, 1); Fire(BonePos(me, 54), .14f, 4); }
     for (int i = 0; cfg.steps >= 3 && i < 24; ++i)
@@ -866,7 +852,7 @@ static void Rotate(float* m, V3 pivot, V3 k, float ang);
 static void Shard(V3 c, float r, float ang, uint32_t col);
 // ===== Efek tambahan =====
 static float BurstAt(int type) {              // saat klon hilang / pecah
-    switch (type) { case 2: return .56f; case 4: return .55f; case 6: return .76f; case 8: return .85f; case 9: return .7f;
+    switch (type) { case 2: return .55f; case 4: return .55f; case 6: return .76f; case 8: return .85f; case 9: return .7f;
         case 10: return .92f; case 11: return .75f; case 13: return .7f; case 14: return .5f; default: return 2; }
 }
 static void Scale(float* m, int n, V3 c, V3 k) {     // regang / gepeng / susut seluruh badan
@@ -977,50 +963,59 @@ static void DrawOne(const Fx& f) {
         Spark(ground + V3{cosf(ang)*(.4f+ph)*s, sinf(ang)*(.4f+ph)*s, ph*2.8f*s}, .045f, soft);
     }
     switch (f.type) {
-    case 0: {
-        float down = Ease(t/.25f), lift = Offset(f);
-        V3 body = p + V3{0,0,lift};
-        uint32_t red = Rgb(.95f, .12f, .15f, a), flame = Rgb(1, .1f, .05f, a*.4f);
+    case 0: {                                      // terpasung: ditarik ke atas tapi terkunci
+        int slot = (int)(&f - fxs);
+        uint32_t iron = Rgb(.95f, .18f, .12f, a), hot = Rgb(1, .45f, .05f, a);
+        static const int BONE[4] = {34, 24, 44, 54};
+        float grab = Ease((t - .05f)/.18f);
         for (int i = 0; i < 4; ++i) {
             float g = i*1.5708f + .78f;
-            V3 top = p + V3{cosf(g)*2.4f*s, sinf(g)*2.4f*s, 7.f};
-            V3 hit = body + V3{cosf(g)*.2f, sinf(g)*.2f, .25f};
-            Chain(top, top + (hit - top) * down, red);
-        }
-        for (int i = 0; i < 18; ++i) {                   // api merah di tanah
-            float g = i*.349f, h = (.35f + .3f * fabsf(sinf(clockT*9 + i*1.7f))) * s;
-            V3 base = ground + V3{cosf(g)*1.3f*s, sinf(g)*1.3f*s, 0}, side{-sinf(g)*.2f, cosf(g)*.2f, 0};
-            Tri(glow, base - side, base + side, base + V3{0,0,h*1.6f}, flame);
-        }
-        if (down >= 1) { Ring(body + V3{0,0,.25f}, .34f*s, red, .045f); Soft(glow, body, .9f*s, Rgb(1,.1f,.1f,a*.25f)); }
-        break; }
-    case 1: {
-        uint32_t gold = Rgb(1, .77f, .23f, a), face = Rgb(1, .7f, .15f, a*.22f);
-        float r = 1.6f*s; V3 apex = ground + V3{0,0,2.4f*s*rise};
-        V3 b[4] = {ground+V3{r,0,0}, ground+V3{0,r,0}, ground+V3{-r,0,0}, ground+V3{0,-r,0}};
-        for (int i = 0; i < 4; ++i) {
-            Tri(glow, b[i], b[(i+1)%4], apex, face);
-            Tube(solid, b[i], b[(i+1)%4], .035f, gold); Tube(solid, b[i], apex, .035f, gold);
-            for (int row = 1; row < 9; ++row) {                  // susunan batu bata emas
-                float k = row/9.f; V3 l = b[i] + (apex - b[i])*k, r = b[(i+1)%4] + (apex - b[(i+1)%4])*k;
-                Tube(solid, l, r, .009f, gold, 4);
-                for (int c = 0; c < 9 - row; ++c) { float u = (c + (row & 1 ? .5f : .25f))/(9 - row); V3 x = l + (r - l)*u; Tube(solid, x, x + (apex - b[i])*(1/9.f), .006f, gold, 3); }
-            }
-        }
-        if (rise >= 1) {
-            Tube(glow, apex, apex + V3{0,0,6}, .07f, gold); Sphere(glow, apex, .2f*s, gold);
-            Ring(apex + V3{0,0,1.5f}, .6f*s, gold); Ring(apex + V3{0,0,2.6f}, .9f*s, gold);
+            V3 anchor = ground + V3{cosf(g)*1.7f*s, sinf(g)*1.7f*s, 0};
+            V3 limb = BoneOf(slot, BONE[i], p + V3{0,0,i < 2 ? .4f : -.6f});
+            Chain(anchor, anchor + (limb - anchor)*grab, iron);
+            Torus(solid, anchor + V3{0,0,.06f}, {.2f,0,0}, {0,.2f,0}, .05f, Rgb(.25f,.22f,.2f,a), 20, 8);
+            Cone(solid, anchor, anchor + V3{0,0,.35f}, .09f, .02f, Rgb(.3f,.24f,.2f,a), 8);
+            if (grab >= 1) { Torus(solid, limb, {.09f,0,0}, {0,.09f,0}, .028f, hot, 16, 6); Spark(limb, .03f, hot); }
+            Flame(anchor, .14f, .5f + .2f*sinf(clockT*9 + i), i*2.f, Rgb(1,.25f,.02f,a*.55f));
         }
         break; }
-    case 2: {
-        float r = .8f*s, h = 2.3f*s*rise;
-        V3 q[4] = {{-r,-r,0}, {r,-r,0}, {r,r,0}, {-r,r,0}}, up{0,0,h};
-        for (int i = 0; i < 4; ++i) {
-            V3 lo = ground + q[i], nx = ground + q[(i+1)%4];
-            Tube(solid, lo, nx, .035f, c); Tube(solid, lo+up, nx+up, .035f, c); Tube(solid, lo, lo+up, .035f, c);
-            Quad(glow, lo, nx, nx+up, lo+up, Col(a*.12f));
+    case 1: {                                      // sabit malaikat maut: kabut dan arwah
+        for (int i = 0; i < 22; ++i) { float q = i*.286f + clockT*.4f, r = .5f + fmodf(i*.37f, 1.3f);
+            Soft(fade, ground + V3{cosf(q)*r*s, sinf(q)*r*s, .15f}, .55f, Rgb(.06f,0,.1f,a*.6f)); }
+        if (t > .52f && t < .66f) { float k = (t - .52f)/.14f; V3 prev = p;
+            for (int i = 0; i <= 20; ++i) { float q = -1.3f + 2.6f*(i/20.f)*Ease(k*2);
+                V3 x = p + camRight*(sinf(q)*1.5f) + V3{0,0,.3f + cosf(q)*.5f - q*.4f};
+                if (i) Tube(glow, prev, x, .05f*(1 - k) + .008f, Rgb(.85f,.6f,1,a*(1 - k)), 6); prev = x; } }
+        if (t > .55f) for (int i = 0; i < 4; ++i) { float q = (t - .55f)*cfg.duration, g2 = i*1.57f + q*4;
+            for (int k = 0; k < 12; ++k) Spark(p + V3{cosf(g2 - k*.22f)*.45f, sinf(g2 - k*.22f)*.45f, q*1.7f - k*.1f}, .055f*(1 - k/12.f), Rgb(.55f,.95f,1,a*(1 - k/12.f))); }
+        break; }
+    case 2: {                                      // meteor kiamat
+        float fall = (t - .15f)/.4f;
+        if (fall > 0 && fall < 1) {
+            V3 from = p + V3{7, 4, 14}, m = from + (p - from)*(fall*fall);
+            lampPos = m;
+            Surface(solid, 20, 14, Rgb(.3f,.14f,.08f,1), [&](int i, int j, V3& v, V3& n) {
+                float u = (i % 20)*.31416f, w = -1.5708f + j*.22440f, r = .75f*s*(1 + .22f*sinf((i % 20)*2.7f + j*4.1f));
+                n = {cosf(u)*cosf(w), sinf(u)*cosf(w), sinf(w)}; v = m + n*r; });
+            V3 back = Norm(from - p);
+            for (int i = 0; i < 26; ++i) { float k = i/25.f, j = clockT*30 + i;
+                V3 x = m + back*(k*5) + V3{sinf(j*1.7f)*.15f, cosf(j*2.3f)*.15f, sinf(j)*.15f};
+                Soft(glow, x, (1.25f - k)*s, Rgb(1, .75f - .6f*k, .1f*(1 - k), a*(.8f - .7f*k))); }
+            Ring(ground + V3{0,0,.04f}, 1.8f*(1 - fall) + .4f, Rgb(1,.2f,.05f,a), .04f, clockT*3);
+            lampPos = {0,0,-1000};
         }
-        Soft(glow, p, 1.4f*s, Col(a*.22f));
+        if (t >= .55f) {
+            float q = (t - .55f)*cfg.duration, fade1 = fmaxf(0, 1 - q/1.4f);
+            for (int i = 0; i < 4; ++i) { float r = q*(7 - i) - i*.3f; if (r > 0) Ring(ground + V3{0,0,.06f + i*.12f}, r, Rgb(1,.7f - i*.15f,.1f,fade1*a), .09f*fade1); }
+            for (int i = 0; i < 12; ++i) { float g = i*.5236f + .2f; V3 prev = ground + V3{0,0,.03f};     // retakan lava
+                for (int k = 1; k <= 6; ++k) { float d = k*.42f*s, w = g + sinf(i*7.f + k*3.f)*.25f;
+                    V3 x = ground + V3{cosf(w)*d, sinf(w)*d, .03f}; Tube(glow, prev, x, .045f*(1 - k/7.f), Rgb(1,.35f,0,a), 4); prev = x; } }
+            for (int i = 0; i < 26; ++i) { float g = i*2.4f, sp = 1.5f + fmodf(i*.37f, 3.f);
+                V3 x = ground + V3{cosf(g)*sp*q, sinf(g)*sp*q, fmaxf(.05f, (2 + fmodf(i*.71f, 3.f))*q - 4.5f*q*q)};
+                Shard(x, .07f + .06f*fmodf(i*.13f, 1.f), q*7 + i, Rgb(.22f,.12f,.08f,a)); Spark(x, .03f, Rgb(1,.5f,.05f,a*fade1)); }
+            for (int i = 0; i < 16; ++i) { float g = i*.39f; Soft(fade, ground + V3{cosf(g)*q*1.6f, sinf(g)*q*1.6f, .3f + q*(.4f + .1f*(i % 5))}, .5f + q*.6f, Rgb(.1f,.07f,.06f,a*.6f*fade1)); }
+            for (int i = 0; i < 14; ++i) { float g = i*.449f; Flame(ground + V3{cosf(g)*1.4f*s, sinf(g)*1.4f*s, 0}, .25f, 1.3f*fade1 + .3f, i*1.3f, Rgb(1,.35f,.02f,a*.6f)); }
+        }
         break; }
     case 8: case 9: case 10: case 11: Extra(f, t, a, s, {p.x, p.y, p.z - .97f}); break;
     case 4: Spikes({p.x, p.y, p.z - .97f}, t, a, s); break;
@@ -1028,9 +1023,17 @@ static void DrawOne(const Fx& f) {
     case 6: Bell({p.x, p.y, p.z - .97f}, t, a, s); break;
     case 5: {                                      // tali menarik korban ke langit
         V3 base = f.victim && IsDead(f.victim) ? PedPos(f.victim) : p;
-        V3 top = p + V3{0,0,9}, neck = BoneOf((int)(&f - fxs), 4, base + V3{0,0,Offset(f) + .55f});
+        V3 top = p + V3{0,0,5.6f}, neck = BoneOf((int)(&f - fxs), 4, base + V3{0,0,Offset(f) + .55f});
         V3 end = top + (neck - top) * Ease(t/.2f);
         uint32_t rope = Rgb(.78f, .6f, .34f, a);
+        float roll = clockT*.25f, flash = sinf(clockT*23) > .93f ? 1.f : 0.f;
+        for (int i = 0; i < 46; ++i) {                   // awan badai tempat tali muncul
+            float g = i*2.4f + roll, r = 2.2f*sqrtf((i + .5f)/46.f)*s;
+            V3 x = top + V3{cosf(g)*r, sinf(g)*r, .25f + .35f*sinf(i*5.1f) - r*.08f};
+            float shade = .2f + .12f*(i % 4) + flash*.4f;
+            Soft(fade, x, .75f - r*.08f, Rgb(shade, shade, shade + .08f, a*.85f));
+        }
+        if (flash > 0) Bolt(top, top + V3{sinf(clockT*7)*2, cosf(clockT*9)*2, -1.2f}, Rgb(.8f,.85f,1,a), 3);
         lampPos = top;
         for (int strand = 0; strand < 3; ++strand) {   // tiga pilinan
             V3 prev = top;
@@ -1150,7 +1153,7 @@ static void DrawClone(const Fx& f, const Pose& p) {
     memcpy(m, p.m, p.n * 64);
     auto pos = [&](int id) { for (int i = 0; i < p.n; ++i) if (p.ids[i] == id) return *(V3*)(m + i*16 + 12); return p.base; };
     float age = f.type == 2 ? fminf(f.age, .56f*cfg.duration) : f.type == 13 ? 0 : f.age;   // kubus: beku saat pecah
-    float act = f.type == 13 || (f.type == 12 && t > .45f) ? 0.f : Ease((t - .18f) / .2f), w = age * 9;
+    float act = f.type == 1 ? Ease((t - .55f) / .2f) : f.type == 13 || (f.type == 12 && t > .45f) ? 0.f : Ease((t - .18f) / .2f), w = age * 9;
     V3 left = pos(32) - pos(22); left.z = 0; left = Norm(left);
     V3 up{0,0,1}, fwd = Cross(left, up);
     auto bend = [&](int first, int last, V3 axis, float ang) {
@@ -1164,7 +1167,7 @@ static void DrawClone(const Fx& f, const Pose& p) {
         Reach(p, m, 22, R, left*-1.f - up*.8f + fwd*.3f, k);
     };
     float spin = 0, lean = 0; V3 shake{0, 0, 0};
-    int style = f.type == 9 ? 2 : f.type == 11 ? 1 : f.type >= 8 ? 0 : f.type == 7 ? 5 : f.type == 5 ? 6 : f.type == 6 ? 7 : f.type == 4 || f.type == 2 ? 0 : styles[slot];
+    int style = f.type == 0 ? 8 : f.type == 1 ? 3 : f.type == 2 ? 9 : f.type == 9 ? 2 : f.type == 11 ? 1 : f.type >= 8 ? 0 : f.type == 7 ? 5 : f.type == 5 ? 6 : f.type == 6 ? 7 : f.type == 4 || f.type == 2 ? 0 : styles[slot];
     switch (style) {
     case 0:                                            // meronta
         arms(1.9f + .5f*sinf(w), 1.9f + .5f*sinf(w+2));
@@ -1201,12 +1204,23 @@ static void DrawClone(const Fx& f, const Pose& p) {
         hands(gl + (chest + left*.1f + fwd*.65f + up*.15f - gl)*L, gr + (chest - left*.1f + fwd*.65f + up*.15f - gr)*R, in);
         legs(.15f*sinf(f.age*5), -.15f*sinf(f.age*5)); bend(4, 8, left, .2f*punch);
         spin = k*1.25f; break; }
+    case 8: {                                          // terpasung: meronta, kaki tak bisa diam
+        arms(2.45f + .35f*sinf(w*1.7f), 2.45f + .35f*sinf(w*1.7f + 1.6f));
+        bend(33, 36, left, -act*(.35f + .3f*sinf(w*2.1f))); bend(23, 26, left, -act*(.35f + .3f*cosf(w*2.1f)));
+        legs(1.f*sinf(w*1.9f), -1.f*sinf(w*1.9f));
+        bend(42, 44, left, act*(.7f + .6f*sinf(w*1.9f + 1))); bend(52, 54, left, act*(.7f - .6f*sinf(w*1.9f + 1)));
+        bend(4, 8, left, -act*(.45f + .25f*sinf(w)));
+        spin = act*.3f*sinf(f.age*4); break; }
+    case 9: {                                          // melindungi diri dari meteor
+        bend(32, 36, left, -act*2.f); bend(22, 26, left, -act*2.f);
+        bend(33, 36, left, -act*.8f); bend(23, 26, left, -act*.8f);
+        bend(4, 8, left, -act*.6f); legs(-.45f, .2f); bend(42, 44, left, act*.7f); break; }
     default:                                           // pusaran
         arms(1.2f + .3f*sinf(w), 2.6f); legs(.35f, -.35f); bend(52, 54, left, act*1.1f);
         spin = Ease((t - .18f) / .8f)*14.f; break;
     }
     if (f.type == 2 && t > .42f && t < .56f) shake = {.06f*sinf(f.age*90), .06f*sinf(f.age*77), 0};
-    float raise = f.type == 7 ? .22f*Ease((t - .42f) / .2f) : lean != 0 ? act*.5f : 0;
+    float raise = f.type == 1 ? -act*.75f : f.type == 7 ? .22f*Ease((t - .42f) / .2f) : lean != 0 ? act*.5f : 0;
     V3 off = V3{0, 0, Offset(f) + raise} + shake;
     V3 pivot = f.type == 7 ? p.base + V3{0,0,-.95f} : p.base;
     for (int i = 0; i < p.n; ++i) {
@@ -1265,7 +1279,7 @@ static void BodyFx(const Fx& f, int slot, float t, float a) {
                 float r1 = sinf(i*12.9f + j*78.2f), r2 = sinf(i*39.3f + j*11.1f), r3 = sinf(i*7.7f + j*53.7f);
                 V3 q = b + V3{r1*1.7f*s + r2*.06f, r2*1.7f*s + r3*.06f, (1.6f + r3*1.5f)*s - 4.5f*s*s + r1*.06f};
                 if (q.z < ground + .03f) q.z = ground + .03f + fabsf(sinf(s*9 + j))*.12f*fmaxf(0, 1 - s);
-                Shard(q, .035f + .025f*fabsf(r1), s*9*r2 + j, f.type == 6 ? Rgb(.2f + .2f*(j % 3), .9f, .45f, a) : f.type == 13 ? Rgb(.7f,.9f,1,a) : j % 3 ? Col(a, r1*.08f) : Rgb(.85f,.97f,1,a));
+                Shard(q, .035f + .025f*fabsf(r1), s*9*r2 + j, f.type == 6 ? Rgb(.2f + .2f*(j % 3), .9f, .45f, a) : f.type == 13 ? Rgb(.7f,.9f,1,a) : j % 3 ? Rgb(.16f,.1f,.08f,a) : Rgb(1,.45f,.05f,a));
                 if (j == 0) Spark(q, .014f, Col(a*.8f));
             }
         }
@@ -1275,7 +1289,7 @@ static void BodyFx(const Fx& f, int slot, float t, float a) {
         for (int j = 0; j < 8; ++j) { V3 x = b + V3{q*(1.2f + sinf(i + j*3.f)*.6f), sinf(i*7.f + j)*.5f*q, sinf(j*5.f + i)*.3f - q*.5f};
             if (x.z < ground + .03f) x.z = ground + .03f; Shard(x, .028f, q*5 + j, Rgb(.13f,.12f,.12f,a)); }
     }
-    if (f.type == 2 && t > .55f && t < .7f) Soft(glow, f.pos + V3{0,0,.7f}, 2.6f*(t - .5f)*5, Rgb(.8f,.95f,1,(.7f - t)*6));
+    if (f.type == 2 && t > .55f && t < .7f) Soft(glow, f.pos + V3{0,0,.7f}, 2.6f*(t - .5f)*5, Rgb(1,.55f,.1f,(.7f - t)*6));
 }
 
 static V3 Facing(int slot) {                  // arah hadap dari posisi kedua bahu
@@ -1326,13 +1340,15 @@ void RenderWorld() {
 }
 
 // ===== Gambar RIP dari RawaRontok/rip.png (boleh diganti) =====
-static IDirect3DTexture9* RipTexture() {
-    static IDirect3DTexture9* tex; static bool tried;
-    if (tried) return tex;
-    tried = true;
+static IDirect3DTexture9* Tex(int id) {
+    static IDirect3DTexture9* cache[4]; static bool done[4];
+    static const char* NAME[4] = {"rip.png", "reaper.png", "scythe.png", "boom.png"};
+    IDirect3DTexture9*& tex = cache[id];
+    if (done[id]) return tex;
+    done[id] = true;
     ULONG_PTR token; Gdiplus::GdiplusStartupInput in;
     if (Gdiplus::GdiplusStartup(&token, &in, nullptr) != Gdiplus::Ok) return nullptr;
-    std::string path = assetDir + "rip.png";
+    std::string path = assetDir + NAME[id];
     {
         Gdiplus::Bitmap bmp(std::wstring(path.begin(), path.end()).c_str());
         int w = (int)bmp.GetWidth(), h = (int)bmp.GetHeight();
@@ -1356,11 +1372,41 @@ static void DrawRip(ImDrawList* d) {
         float t = f.age / cfg.duration;
         if (!f.live || f.type != 7 || t < .7f) continue;
         V3 at = f.pos + V3{0, 0, .2f + Ease((t - .7f) / .3f)*.7f}, s; float sw, sh;
-        IDirect3DTexture9* tex = RipTexture();
+        IDirect3DTexture9* tex = Tex(0);
         if (!tex || !((Screen)0x70CE30)(at, &s, &sw, &sh, false, false)) continue;
         float k = (t - .7f) / .1f, pop = k < 1 ? k*(1.6f - .6f*k) : 1;    // muncul membal
         float w = 150*pop, h = 175*pop, a = t > .92f ? (1 - t)/.08f : 1;
         d->AddImage((ImTextureID)tex, {s.x - w/2, s.y - h}, {s.x + w/2, s.y}, {0,0}, {1,1}, IM_COL32(255,255,255,(int)(255*(a < 0 ? 0 : a))));
+    }
+}
+
+// ===== Gambar PNG 2D: malaikat maut, sabit, ledakan =====
+static void DrawSprites(ImDrawList* d) {
+    using Screen = bool(__cdecl*)(const V3&, V3*, float*, float*, bool, bool);
+    auto quad = [&](int id, V3 at, float meters, float ang, float alpha) {
+        V3 s0, s1; float w, h;
+        IDirect3DTexture9* tex = Tex(id);
+        if (!tex || alpha <= 0 || !((Screen)0x70CE30)(at, &s0, &w, &h, false, false) || !((Screen)0x70CE30)(at + V3{0,0,1}, &s1, &w, &h, false, false)) return;
+        float r = fabsf(s0.y - s1.y)*meters*.5f, c = cosf(ang)*r, s = sinf(ang)*r;
+        d->AddImageQuad((ImTextureID)tex, {s0.x - c + s, s0.y - s - c}, {s0.x + c + s, s0.y + s - c}, {s0.x + c - s, s0.y + s + c}, {s0.x - c - s, s0.y - s + c},
+            {0,0}, {1,0}, {1,1}, {0,1}, IM_COL32(255,255,255,(int)(255*(alpha > 1 ? 1 : alpha))));
+    };
+    for (auto& f : fxs) {
+        if (!f.live) continue;
+        float t = f.age / cfg.duration;
+        if (f.type == 1) {
+            float in = Ease((t - .1f)/.2f), out = 1 - Ease((t - .82f)/.15f);
+            quad(1, f.pos + V3{0, 0, 1.9f + sinf(f.age*3)*.12f}, 3.6f, 0, in*out);
+            float swing = -1.9f + 3.5f*Ease((t - .46f)/.12f);
+            quad(2, f.pos + V3{0, 0, 1.f}, 3.f, swing, Ease((t - .3f)/.1f)*(1 - Ease((t - .64f)/.1f)));
+        }
+        if (f.type == 2 && t >= .55f) {
+            float q = (t - .55f)/.22f;
+            if (q < 1) {
+                quad(3, f.pos + V3{0,0,.6f}, 3 + 7*Ease(q), q*.6f, 1 - q*q);
+                if (q < .35f) d->AddRectFilled({0,0}, ImGui::GetIO().DisplaySize, IM_COL32(255,220,160,(int)(110*(1 - q/.35f))));
+            }
+        }
     }
 }
 
@@ -1373,6 +1419,7 @@ void DrawEffects(ImDrawList* d, float dt) {
         d->AddText({20, ImGui::GetIO().DisplaySize.y * .6f}, IM_COL32(255, 220, 80, 255), info.c_str());
     }
     DrawRip(d);
+    DrawSprites(d);
     if (bannerTime > 0 && cfg.banner) {
         bannerTime -= dt;
         const char* text = "ELIMINATED";

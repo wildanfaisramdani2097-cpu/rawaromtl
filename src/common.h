@@ -10,7 +10,7 @@ struct V3 { float x, y, z; };
 inline V3 operator+(V3 a, V3 b) { return {a.x+b.x, a.y+b.y, a.z+b.z}; }
 
 constexpr int FX_COUNT = 12;
-inline const char* FX_NAME[FX_COUNT] = {"Rantai Rawa Rontok", "Piramida Emas", "Kubus Neon", "Tengkorak Portal", "Besi Karatan", "Tali Langit", "Lonceng Hantu", "Peti Mati", "Lubang Hitam", "Petir Hukuman",
+inline const char* FX_NAME[FX_COUNT] = {"Rantai Rawa Rontok", "Sabit Malaikat Maut", "Meteor Kiamat", "Tengkorak Portal", "Besi Karatan", "Tali Langit", "Lonceng Hantu", "Peti Mati", "Lubang Hitam", "Petir Hukuman",
     "Penculikan UFO", "Balon Meletus"};
 
 struct Config {

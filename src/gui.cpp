@@ -1,9 +1,12 @@
 #include "common.h"
 #include <cstdio>
 #include <cstdlib>
+#include <cstring>
+#include <shellapi.h>
+#pragma comment(lib, "shell32.lib")
 
-static const int ICON[] = {0, 1, 3, 4, 7, 8, 9, 10};
-static const char* PAGES[] = {"Dashboard", "Kill Effects", "Pets", "Aura", "Sounds", "Favorites", "Settings", "About"};
+static const int ICON[] = {0, 1, 11, 4, 7, 8, 9, 10};
+static const char* PAGES[] = {"Dashboard", "Kill Effects", "Spotify", "Aura", "Sounds", "Favorites", "Settings", "About"};
 
 #define FIELDS(X) X(fx) X(favorites) X(pet) X(aura) X(wpnAura) X(steps) X(enabled) X(onlyMine) X(randomFav) X(rainbow) X(sound) X(banner) X(cycle)
 void SaveConfig() {
@@ -105,7 +108,7 @@ static void Demo(int fx, int aura) {
         }
         auto hue = [&](float h, int al) { float r, gg, b; ImGui::ColorConvertHSVtoRGB(fmodf(fmodf(h, 1.f) + 1, 1.f), .85f, 1, r, gg, b); return IM_COL32((int)(r*255), (int)(gg*255), (int)(b*255), al); };
         man(x, g, .35f, body);
-        if (aura == 5) for (int i = 30; i >= 0; --i) { float q = T*2.4f - i*.17f; d->AddCircleFilled({x + cosf(q)*52, g - 60 + sinf(q*.55f)*35 + sinf(q)*10}, i ? 7 - i*.18f : 10, hue(.02f + i*.005f, 255)); }
+        if (aura == 5) for (int i = 0; i < 14; ++i) { float fx0 = x - 42 + i*6.5f, h = 95 + 45*fabsf(sinf(T*11 + i*2.3f)); d->AddTriangleFilled({fx0 - 9, g}, {fx0 + 9, g}, {fx0 + sinf(T*7 + i)*6, g - h}, IM_COL32(255,205,30,60)); }
         if (aura == 6) for (int i = 0; i < 60; ++i) { float q = i*2.4f + T*.8f, r = 25.f + i%45; d->AddCircleFilled({x + cosf(q)*r, g - 60 + sinf(i*7.f)*55 + sinf(q)*9}, 2, hue(.55f + i*.006f, 255)); }
         if (aura == 7) for (int i = 0; i < 40; ++i) { float ph = fmodf(T*.25f + i*.618f, 1.f); d->AddEllipseFilled({x + sinf(i*2.4f + T)*55, g - 135 + ph*135}, {4, 2.5f}, IM_COL32(255,150,200,255), T*3 + i); }
         if (aura == 8) for (int i = 0; i < 6; ++i) { ImVec2 pt{x, g - 100 + i*12.f}; for (int k = 0; k < 5; ++k) { ImVec2 q{pt.x + (i & 1 ? 11.f : -11.f) + sinf(floorf(T*12) + i + k*7)*8, pt.y + (g - pt.y)*.3f}; d->AddLine(pt, q, IM_COL32(200,110,255,255), 2); pt = q; } }
@@ -153,10 +156,15 @@ static void Demo(int fx, int aura) {
         float lift = fx == 0 || fx == 5 || fx == 1 ? ease((t - .25f)/.6f)*45 : fx == 7 ? -ease((t - .86f)/.12f)*40 : 0;
         if (!(fx == 2 && t > .56f)) man(x, g - lift, fx == 7 ? .1f : fx == 5 ? 2.6f : 1.8f + sinf(T*8)*.5f, body);
         ImU32 col = fx == 0 ? IM_COL32(230,40,50,255) : fx == 1 ? IM_COL32(255,200,60,255) : fx == 2 ? IM_COL32(80,220,255,255) : fx == 3 ? IM_COL32(190,90,255,255) : IM_COL32(190,140,85,255);
-        if (fx == 0) for (int s = -1; s <= 1; s += 2) for (int i = 0; i < 9; ++i) { float k = i/8.f; d->AddCircle({x + s*100*(1-k), o.y + 10 + (g - lift - 65 - o.y)*k}, 5, col, 8, 2); }
-        if (fx == 1) { float h = ease(t/.4f)*125; d->AddTriangle({x - 70, g}, {x + 70, g}, {x, g - h}, col, 3); d->AddLine({x, g - h}, {x, o.y}, col, 2); }
-        if (fx == 2) { if (t < .56f) d->AddRect({x - 38, g - 115}, {x + 38, g}, col, 0, 0, 3);
-            else for (int i = 0; i < 45; ++i) { float q = (t - .56f)*3; ImVec2 p{x + cosf(i*2.4f)*110*q, g - 70 + sinf(i*3.7f)*40 + 110*q*q}; d->AddNgonFilled(p, 4, col, 4); } }
+        if (fx == 0) for (int s = -1; s <= 1; s += 2) for (int e = 0; e < 2; ++e) for (int i = 0; i < 9; ++i) { float k = i/8.f, ex = x + s*(e ? 14.f : 30.f), ey = g - lift - (e ? 4 : 62); d->AddCircle({x + s*105 + (ex - x - s*105)*k, g + (ey - g)*k}, 4.5f, col, 8, 2); }
+        if (fx == 1) { d->AddCircleFilled({x, o.y + 55}, 20, IM_COL32(20,8,30,255)); d->AddTriangleFilled({x, o.y + 30}, {x - 48, o.y + 135}, {x + 48, o.y + 135}, IM_COL32(20,8,30,235));
+            for (int s = -1; s <= 1; s += 2) d->AddCircleFilled({x + s*7.f, o.y + 56}, 3, IM_COL32(180,90,255,255));
+            float q = -1.9f + 3.5f*ease((t - .46f)/.12f); d->PathArcTo({x, g - 75}, 62, q - .9f, q + .2f); d->PathStroke(IM_COL32(220,200,255,255), 0, 5); }
+        if (fx == 2) { float k = (t - .15f)/.4f;
+            if (k > 0 && k < 1) { ImVec2 m{x + 100*(1 - k*k), o.y + (g - 80 - o.y)*k*k};
+                for (int i = 8; i >= 0; --i) d->AddCircleFilled({m.x + i*9.f, m.y - i*8.f}, 18.f - i*1.6f, IM_COL32(255, 200 - i*18, 30, 230 - i*22)); }
+            else if (t >= .55f) { float q = (t - .55f)*3; d->AddCircle({x, g - 40}, 20 + 120*q, IM_COL32(255,150,30,(int)(255*fmaxf(0, 1 - q))), 0, 6);
+                for (int i = 0; i < 45; ++i) d->AddCircleFilled({x + cosf(i*2.4f)*110*q, g - 70 + sinf(i*3.7f)*40 + 110*q*q}, 4, IM_COL32(255, 80 + i*3, 20, 255)); } }
         if (fx == 3) { for (int i = 1; i <= 4; ++i) d->AddEllipse({x, o.y + 55}, {i*16.f, i*6.f}, col, T*(i&1 ? 1 : -1), 6, 2); }
         if (fx == 5) { d->AddLine({x, o.y}, {x, g - lift - 80}, col, 4); d->AddCircle({x, g - lift - 80}, 8, col, 0, 3); }
         if (fx == 7) { float lid = ease((t - .66f)/.16f); d->AddRectFilled({x - 40, g - 22 - lift}, {x + 40, g - lift}, IM_COL32(120,70,30,255), 4);
@@ -191,6 +199,7 @@ static void Icon(ImDrawList* d, int i, ImVec2 c, ImU32 col) {
     case 7: d->AddCircleFilled({c.x-4,c.y+6}, 4, col); L(0,6,0,-9); L(0,-9,8,-6); break;
     case 8: d->AddNgon(c, 9, col, 5, 2); d->AddCircleFilled(c, 3, col); break;
     case 9: d->AddCircle(c, 6, col, 0, 3); for (int k = 0; k < 8; ++k) { float a = k*.785f; L(cosf(a)*7, sinf(a)*7, cosf(a)*11, sinf(a)*11); } break;
+    case 11: d->AddCircle(c, 11, col, 0, 2); for (int k = 0; k < 3; ++k) d->AddBezierQuadratic({c.x-7+k, c.y-3+k*4.f}, {c.x, c.y-7+k*4.f}, {c.x+7-k, c.y-2+k*4.f}, col, 2); break;
     default: d->AddCircle(c, 10, col, 0, 2); L(0,-1,0,6); d->AddCircleFilled({c.x,c.y-5}, 1.8f, col);
     }
 }
@@ -198,6 +207,20 @@ static ImU32 Neon(float h, float a = 1) {
     float r, g, b; ImGui::ColorConvertHSVtoRGB(fmodf((float)ImGui::GetTime()*.12f + h, 1.f), .85f, 1.f, r, g, b);
     return ImGui::GetColorU32(ImVec4(r, g, b, a));
 }
+// judul lagu diambil dari judul jendela Spotify desktop
+static BOOL CALLBACK FindSpotify(HWND w, LPARAM out) {
+    char title[256]; DWORD pid = 0;
+    if (!IsWindowVisible(w) || !GetWindowTextA(w, title, sizeof title)) return TRUE;
+    GetWindowThreadProcessId(w, &pid);
+    HANDLE proc = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, pid);
+    if (!proc) return TRUE;
+    char path[MAX_PATH]; DWORD n = MAX_PATH;
+    bool hit = QueryFullProcessImageNameA(proc, 0, path, &n) && strstr(path, "Spotify.exe");
+    CloseHandle(proc);
+    if (hit) *(std::string*)out = title;
+    return !hit;
+}
+static std::string SpotifyTitle() { std::string s; EnumWindows(FindSpotify, (LPARAM)&s); return s; }
 static void Panel(ImDrawList* d, ImVec2 a, ImVec2 b, ImU32 top, ImU32 bottom) {   // kartu bergradasi, sudut bulat
     d->AddRectFilled(a, b, bottom, 14);
     d->AddRectFilledMultiColor({a.x+4, a.y+10}, {b.x-4, a.y+(b.y-a.y)*.65f}, top, top, top & 0x00FFFFFF, top & 0x00FFFFFF);
@@ -282,7 +305,7 @@ void DrawGui(bool& open) {
     ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, {0, 0});
     ImGui::SetNextWindowSize({730, 440});
     ImGui::SetNextWindowPos({io.DisplaySize.x*.5f, io.DisplaySize.y*.5f + (1-show)*40}, show < .98f ? ImGuiCond_Always : ImGuiCond_Appearing, {.5f, .5f});
-    ImGui::Begin("KILL EFEK RAWA RONTOK 3.0", &open, ImGuiWindowFlags_NoDecoration);
+    ImGui::Begin("STILL WORK BY WILDAN", &open, ImGuiWindowFlags_NoDecoration);
     ImDrawList* d = ImGui::GetWindowDrawList();
     ImVec2 o = ImGui::GetWindowPos();
     ImU32 white = ImGui::GetColorU32(ImGuiCol_Text), dim = ImGui::GetColorU32(ImVec4(1,1,1,.55f));
@@ -306,7 +329,7 @@ void DrawGui(bool& open) {
     for (int e : {-6, 6}) d->AddCircleFilled({o.x+114.f+e, o.y+41}, 3.5f, IM_COL32(90,230,255,255));
     d->AddText({o.x+140, o.y+24}, dim, "Created by Rawarontek"); d->AddText({o.x+140, o.y+42}, white, PAGES[page]);
     Panel(d, {o.x+358, o.y+14}, {o.x+602, o.y+68}, IM_COL32(48,56,78,255), IM_COL32(34,40,58,255));
-    d->AddText({o.x+374, o.y+24}, white, "KILL EFEK RAWA RONTOK 3.0");
+    d->AddText({o.x+374, o.y+24}, white, "STILL WORK BY WILDAN");
     d->AddText({o.x+374, o.y+42}, dim, cfg.enabled ? "Aktif" : "Nonaktif");
     d->AddText(nullptr, 30, {o.x+630, o.y+24}, Neon(.5f), clock);
     for (int i = 0; i < 40; ++i) {                        // bingkai pelangi berjalan
@@ -330,7 +353,22 @@ void DrawGui(bool& open) {
         ImGui::BeginChild("list", {345, 0}); Cards(page == 5); ImGui::EndChild(); ImGui::SameLine();
         ImGui::BeginGroup(); ImGui::TextColored({1,.78f,.25f,1}, "PREVIEW: %s", FX_NAME[cfg.fx]); Demo(cfg.fx, -1); ImGui::EndGroup();
         break;
-    case 2: ImGui::RadioButton("Tanpa pet", &cfg.pet, 0); ImGui::RadioButton("Tengkorak", &cfg.pet, 1); ImGui::RadioButton("Orb roh", &cfg.pet, 2); break;
+    case 2: {
+        static std::string song; static double checked = -10;
+        if (ImGui::GetTime() - checked > 2) { checked = ImGui::GetTime(); song = SpotifyTitle(); }
+        ImGui::TextColored({.2f,1,.45f,1}, "SPOTIFY");
+        ImGui::TextWrapped("%s", song.empty() ? "Spotify desktop belum memutar lagu." : song.c_str());
+        ImGui::Spacing();
+        auto key = [](BYTE k) { keybd_event(k, 0, 0, 0); keybd_event(k, 0, KEYEVENTF_KEYUP, 0); };
+        ImGui::PushStyleColor(ImGuiCol_Button, {.1f,.65f,.3f,1});
+        if (ImGui::Button("<< Sebelumnya", {170, 46})) key(VK_MEDIA_PREV_TRACK);
+        ImGui::SameLine(); if (ImGui::Button("Putar / Jeda", {170, 46})) key(VK_MEDIA_PLAY_PAUSE);
+        ImGui::SameLine(); if (ImGui::Button("Berikutnya >>", {170, 46})) key(VK_MEDIA_NEXT_TRACK);
+        if (ImGui::Button("Buka aplikasi Spotify", {255, 40})) ShellExecuteA(nullptr, "open", "spotify:", nullptr, nullptr, SW_SHOWNORMAL);
+        ImGui::SameLine(); if (ImGui::Button("Buka Spotify Web", {255, 40})) ShellExecuteA(nullptr, "open", "https://open.spotify.com", nullptr, nullptr, SW_SHOWNORMAL);
+        ImGui::PopStyleColor();
+        ImGui::TextDisabled("Membuka aplikasi/web akan keluar sementara dari game (Alt+Tab).");
+        break; }
     case 3: {
         ImGui::BeginChild("list", {345, 0});
         auto row = [](const char* title, int& v, const char* const* names, const int* val, int n) {
@@ -346,8 +384,8 @@ void DrawGui(bool& open) {
             }
             ImGui::PopID(); ImGui::Spacing();
         };
-        static const char* body[] = {"Mati", "Terbakar", "Petir", "Sayap", "Naga Api", "Galaksi", "Sakura", "Listrik", "Iblis"}; static const int bv[] = {0, 2, 3, 4, 5, 6, 7, 8, 9};
-        static const char* weapon[] = {"Mati", "Orb", "Api", "Petir", "Plasma", "Naga", "Es", "Pelangi"};
+        static const char* body[] = {"Mati", "Terbakar", "Petir", "Sayap", "Super Emas", "Galaksi", "Sakura", "Listrik", "Iblis"}; static const int bv[] = {0, 2, 3, 4, 5, 6, 7, 8, 9};
+        static const char* weapon[] = {"Mati", "Orb", "Api", "Petir", "Plasma", "Galaksi", "Es", "Pelangi"};
         static const char* foot[] = {"Mati", "Cincin", "Api", "Tapak", "Ledakan", "Bunga", "Riak"};
         static const int val[] = {0, 1, 2, 3, 4, 5, 6, 7};
         row("Aura Badan", cfg.aura, body, bv, 9); row("Aura Senjata", cfg.wpnAura, weapon, val, 8); row("Aura Kaki", cfg.steps, foot, val, 7);
@@ -361,7 +399,7 @@ void DrawGui(bool& open) {
         Toggle("Warna pelangi", cfg.rainbow); ImGui::ColorEdit3("Warna RGB", cfg.color);
         ImGui::SliderFloat("Ukuran", &cfg.scale, .5f, 2.f); ImGui::SliderFloat("Durasi (detik)", &cfg.duration, 2, 8);
         break;
-    default: ImGui::TextWrapped("Kill Efek Rawa Rontok 3.0. Created by Rawarontek. Buka: CTRL+K, /kefek, /rawarontek, /killeffects");
+    default: ImGui::TextWrapped("Still work by Wildan. Buka: CTRL+K, /kefek, /rawarontek, /killeffects");
     }
     ImGui::EndChild(); ImGui::PopStyleColor(); ImGui::PopStyleVar();
     // dock bawah
