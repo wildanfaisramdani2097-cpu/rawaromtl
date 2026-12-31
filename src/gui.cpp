@@ -33,7 +33,7 @@ void SetupStyle() {
     s.WindowRounding = 14; s.FrameRounding = 8; s.ChildRounding = 10; s.GrabRounding = 8;
     s.FramePadding = {10, 7}; s.ItemSpacing = {10, 10};
     ImVec4* c = s.Colors;
-    c[ImGuiCol_WindowBg] = {.03f, .02f, .06f, .96f}; c[ImGuiCol_ChildBg] = {.07f, .05f, .12f, 1};
+    c[ImGuiCol_WindowBg] = {.03f, .02f, .06f, .96f}; c[ImGuiCol_ChildBg] = {.07f, .05f, .12f, .72f};
     c[ImGuiCol_Button] = {.28f, .08f, .5f, 1}; c[ImGuiCol_ButtonHovered] = {.15f, .45f, 1, 1};
     c[ImGuiCol_ButtonActive] = {.85f, .1f, .25f, 1}; c[ImGuiCol_CheckMark] = c[ImGuiCol_SliderGrab] = {1, .78f, .25f, 1};
     c[ImGuiCol_FrameBg] = {.13f, .09f, .22f, 1};
@@ -105,6 +105,19 @@ void DrawGui(bool& open) {
     d->AddRectFilledMultiColor(a, {a.x+w, a.y+4}, IM_COL32(170,40,255,255), IM_COL32(30,140,255,255), IM_COL32(255,190,50,255), IM_COL32(230,30,60,255));
     float x = a.x + fmodf((float)ImGui::GetTime()*260, w - 80);
     d->AddRectFilledMultiColor({x, a.y}, {x+80, a.y+4}, 0, IM_COL32(255,255,255,170), IM_COL32(255,255,255,170), 0);
+    {   // latar bintang bergerak yang saling terhubung
+        ImVec2 o = ImGui::GetWindowPos(), sz = ImGui::GetWindowSize(); float tm = (float)ImGui::GetTime();
+        ImVec2 pt[36];
+        for (int i = 0; i < 36; ++i) {
+            pt[i] = {o.x + fmodf(i*97.3f + tm*(8 + i%5*4), sz.x), o.y + fmodf(i*53.7f + sinf(tm*.6f + i)*18 + sz.y, sz.y)};
+            float r, gr, b; ImGui::ColorConvertHSVtoRGB(fmodf(.7f + i*.011f + tm*.03f, 1.f), .7f, 1.f, r, gr, b);
+            d->AddCircleFilled(pt[i], 1.5f + (i%3), ImGui::GetColorU32(ImVec4(r, gr, b, .55f)));
+            for (int j = 0; j < i; ++j) {
+                float dx = pt[i].x - pt[j].x, dy = pt[i].y - pt[j].y, q = dx*dx + dy*dy;
+                if (q < 8100) d->AddLine(pt[i], pt[j], ImGui::GetColorU32(ImVec4(r, gr, b, .25f*(1 - q/8100))));
+            }
+        }
+    }
     ImGui::Dummy({w, 8});
     ImGui::BeginChild("side", {190, 0}, ImGuiChildFlags_Border);
     d = ImGui::GetWindowDrawList();

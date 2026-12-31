@@ -30,10 +30,12 @@ static uint8_t* lastPlayer;
 static std::vector<char> wav;
 static float bannerTime, density = 1.f, clockT;
 
+static void Play(int type);
+static void UsePose(int slot, uint8_t* victim);
 static void Play(int type) {
     if (!cfg.sound) return;
     PlaySoundA(nullptr, nullptr, 0);   // hentikan dulu sebelum buffer diubah
-    std::ifstream f(assetDir + "fx" + std::to_string(type < 4 ? type + 1 : 4) + ".wav", std::ios::binary);
+    std::ifstream f(assetDir + "kill" + std::to_string(type + 1) + ".wav", std::ios::binary);
     wav.assign(std::istreambuf_iterator<char>(f), {});
     if (wav.size() <= 44) return;
     for (size_t i = 44; i + 1 < wav.size(); i += 2) {
@@ -42,14 +44,16 @@ static void Play(int type) {
     PlaySoundA(wav.data(), nullptr, SND_MEMORY | SND_ASYNC | SND_NODEFAULT);
 }
 
-static void Spawn(V3 p, int type, uint8_t* victim = nullptr) {
+static void Spawn(V3 p, int type, uint8_t* victim = nullptr) {   // victim null = preview
     int slot = 0;
     for (int i = 0; i < MAX_FX; ++i) {
         if (!fxs[i].live) { slot = i; break; }
         if (fxs[i].age > fxs[slot].age) slot = i;
     }
     fxs[slot] = {p, 0.f, type, true, victim};
-    Play(type);
+    UsePose(slot, victim);
+    static int sound;
+    Play(sound++ % 8);             // suara berbeda tiap kill
 }
 
 void PreviewEffect(int type) {
@@ -99,7 +103,7 @@ void UpdateEffects(float dt) {
         uint8_t* p = pool->objects + i * PED_SIZE;
         bool gone = (flag & 0x80) || p == me || (e.alive && e.flag != flag);
         if (gone) {                               // server FFA kadang langsung menghapus korban
-            if (e.alive && e.hit < .8f) kill(e.pos, true);
+            if (e.alive && e.hit < .8f) kill(e.pos, true, p);
             e.alive = false;
             if ((flag & 0x80) || p == me) continue;
         }
@@ -108,7 +112,7 @@ void UpdateEffects(float dt) {
         if (!e.alive) e.hit = 99;
         float x = now.x - e.pos.x, y = now.y - e.pos.y;
         if (e.alive && e.hit < .8f && !dead && x*x + y*y > 225) {   // langsung respawn di tempat lain
-            kill(e.pos, true); e.hit = 99;
+            kill(e.pos, true, p); e.hit = 99;
         }
         e.hit = (shotAge < .25f && aimed(now)) ? 0 : e.hit + dt;
         if (e.alive && dead) kill(now, At<uint8_t*>((uintptr_t)p + 0x764) == me || e.hit < 2.f, p);
@@ -272,26 +276,22 @@ static float Sink(float t) { return Ease((t - .45f) / .55f) * 1.7f; }
 static float Offset(const Fx& f) {
     float t = f.age / cfg.duration;
     if (f.type == 0) return Ease((t - .25f) / .75f) * 3.f;
+    if (f.type == 1) return Ease((t - .25f) / .6f) * 1.3f;
+    if (f.type == 3) return Ease((t - .2f) / .7f) * 2.f;
     if (f.type == 2) return Ease(t / .6f) * .6f;
     if (f.type == 4) return -Sink(t) * cfg.scale;
     if (f.type == 5) return Ease((t - .2f) / .75f) * 4.5f;
     return 0;
 }
 
-// Skin asli korban (sesuai skin ID-nya): hanya matriks animasi saat render, lalu dikembalikan
+// Simpan pose korban hidup; sembunyikan mayat asli saat klonnya tampil
+static void Capture(uint8_t* ped);
+static bool Hidden(uint8_t* ped);
 static void (__fastcall* oPedRender)(uint8_t*, void*);
 static void __fastcall HookPedRender(uint8_t* ped, void* edx) {
-    float off = 0;
-    for (auto& f : fxs) if (f.live && f.victim == ped && IsDead(ped)) off = Offset(f);
-    uint8_t* clump = At<uint8_t*>((uintptr_t)ped + 0x18);
-    uint8_t* hier = off != 0 && clump ? ((uint8_t*(__cdecl*)(void*))0x734A40)(clump) : nullptr;
-    int n = hier ? At<int>((uintptr_t)hier + 4) : 0;
-    uintptr_t mats = hier ? At<uintptr_t>((uintptr_t)hier + 8) : 0;
-    if (!mats || n < 1 || n > 64) { oPedRender(ped, edx); return; }
-    float old[64];
-    for (int i = 0; i < n; ++i) { float& z = At<float>(mats + i*64 + 0x38); old[i] = z; z += off; }
+    if (IsDead(ped) && Hidden(ped)) return;
     oPedRender(ped, edx);
-    for (int i = 0; i < n; ++i) At<float>(mats + i*64 + 0x38) = old[i];
+    if (!IsDead(ped)) Capture(ped);
 }
 
 // cahaya dinamis game yang menerangi lingkungan dan karakter
@@ -488,10 +488,127 @@ static void Cosmetics() {
     for (auto& s : steps) if (s.age < 1.5f) Ring(s.pos, .1f + s.age*.25f, Col(1 - s.age/1.5f), .02f);
 }
 
+// ===== Klon skin korban: model ID yang sama + pose terakhir saat hidup =====
+struct Pose { uint16_t model; int n; V3 base; int ids[64]; float m[64*16]; ULONGLONG time; };
+static Pose snap[512], lastPose, fxPose[8];
+static uint8_t* hidden[8];                     // mayat asli disembunyikan selama klon tampil
+static uint8_t* clones[800];                   // satu klon per model, dipakai ulang
+static const char* cloneState = "belum ada korban";
+
+static uint8_t* Hier(uint8_t* clump) { return clump ? ((uint8_t*(__cdecl*)(void*))0x734A40)(clump) : nullptr; }
+
+static void Capture(uint8_t* ped) {            // dipanggil tiap korban potensial digambar
+    Pool* pool = At<Pool*>(0xB74490);
+    if (!pool || ped == At<uint8_t*>(0xB6F5F0)) return;
+    int i = (int)((ped - pool->objects) / PED_SIZE);
+    if (i < 0 || i >= 512) return;
+    uint8_t* h = Hier(At<uint8_t*>((uintptr_t)ped + 0x18));
+    if (!h) return;
+    int n = At<int>((uintptr_t)h + 4);
+    float* mats = At<float*>((uintptr_t)h + 8);
+    uint8_t* info = At<uint8_t*>((uintptr_t)h + 0x10);
+    if (!mats || !info || n < 1 || n > 64) return;
+    Pose& s = snap[i];
+    V3 at = PedPos(ped); float dx = at.x - s.base.x, dy = at.y - s.base.y;
+    ULONGLONG now = GetTickCount64();
+    if (s.n && dx*dx + dy*dy > 225 && now - s.time < 500) return;   // baru respawn: simpan pose lama
+    s.time = now; s.model = At<uint16_t>((uintptr_t)ped + 0x22); s.n = n; s.base = at;
+    for (int k = 0; k < n; ++k) s.ids[k] = At<int>((uintptr_t)info + k*16);
+    memcpy(s.m, mats, n * 64);
+}
+
+// Membuat model lewat CClumpModelInfo::CreateInstance, hanya jika fungsinya cocok
+static uint8_t* GetClone(int model) {
+    if (model < 0 || model >= 800) return nullptr;
+    if (clones[model]) return clones[model];
+    uint8_t* info = At<uint8_t*>(0xA9B0C8 + model*4);
+    if (!info) return nullptr;
+    void** vt = *(void***)info;
+    uintptr_t a = (uintptr_t)vt[10], b = (uintptr_t)vt[11], other = a == 0x4C5110 ? b : b == 0x4C5110 ? a : 0;
+    const uint8_t* code = (const uint8_t*)0x4C5110;
+    bool takesArg = false;
+    for (int i = 0; i < 46; ++i) if (code[i] == 0xC2 && code[i+1] == 4 && code[i+2] == 0) takesArg = true;
+    if (!takesArg || other <= 0x4C5110 || other >= 0x4C5200) { cloneState = "exe tidak cocok, klon dimatikan"; return nullptr; }
+    using Create = uint8_t*(__fastcall*)(void*, void*);
+    return clones[model] = ((Create)other)(info, nullptr);
+}
+
+static void Rotate(float* m, V3 pivot, V3 k, float ang) {      // putar satu tulang pada sendi
+    float c = cosf(ang), s = sinf(ang);
+    for (int row = 0; row < 4; ++row) {
+        V3& v = *(V3*)(m + row*4);
+        V3 o = row == 3 ? v - pivot : v;
+        V3 r = o*c + Cross(k, o)*s + k*((k.x*o.x + k.y*o.y + k.z*o.z)*(1 - c));
+        v = row == 3 ? r + pivot : r;
+    }
+}
+
+static void DrawClone(const Fx& f, const Pose& p) {
+    if (p.n < 1) return;
+    uint8_t* clump = GetClone(p.model);
+    uint8_t* h = Hier(clump);
+    if (!h || At<int>((uintptr_t)h + 4) != p.n) return;
+    float* out = At<float*>((uintptr_t)h + 8);
+    uint8_t* frame = At<uint8_t*>((uintptr_t)clump + 4);
+    if (!out || !frame) return;
+    cloneState = "klon tampil";
+    static float m[64*16];
+    memcpy(m, p.m, p.n * 64);
+    auto pos = [&](int id) { for (int i = 0; i < p.n; ++i) if (p.ids[i] == id) return *(V3*)(m + i*16 + 12); return p.base; };
+    float t = f.age / cfg.duration, act = Ease(t / .25f), w = f.age * 9;
+    V3 left = Norm(pos(32) - pos(22)); left.z = 0; left = Norm(left);
+    V3 armAxis = Cross(left, {0,0,1});
+    auto bend = [&](int first, int last, V3 axis, float ang) {   // rantai tulang first..last
+        V3 pivot = pos(first);
+        for (int i = 0; i < p.n; ++i) if (p.ids[i] >= first && p.ids[i] <= last) Rotate(m + i*16, pivot, axis, ang);
+    };
+    // meronta: lengan terangkat dan mengepak, siku menekuk, kaki menendang
+    bend(32, 36, armAxis, act * (1.7f + .45f*sinf(w)));
+    bend(22, 26, armAxis * -1.f, act * (1.7f + .45f*sinf(w + 2)));
+    bend(33, 36, left, -act * (.5f + .4f*sinf(w*1.3f)));
+    bend(23, 26, left, -act * (.5f + .4f*sinf(w*1.3f + 2)));
+    bend(41, 44, left, act * .55f*sinf(w*.8f));
+    bend(51, 54, left, -act * .55f*sinf(w*.8f));
+    bend(42, 44, left, act * (.5f + .4f*sinf(w*.8f + 1)));
+    bend(52, 54, left, act * (.5f - .4f*sinf(w*.8f + 1)));
+    bend(4, 8, left, -act * .35f);
+    float spin = f.type == 5 ? sinf(f.age*1.7f)*.9f*act : f.type == 0 || f.type == 3 ? Ease(t)*3.f : 0;
+    V3 off{0, 0, Offset(f)};
+    for (int i = 0; i < p.n; ++i) {
+        Rotate(m + i*16, p.base, {0,0,1}, spin);
+        *(V3*)(m + i*16 + 12) = *(V3*)(m + i*16 + 12) + off;
+    }
+    memcpy(out, m, p.n * 64);
+    At<V3>((uintptr_t)frame + 0x40) = p.base + off;
+    ((void(__cdecl*)(void*))0x7F0910)(frame);      // RwFrameUpdateObjects
+    Rs(6, 1); Rs(8, 1); Rs(12, 0); Rs(20, 2);
+    ((void*(__cdecl*)(void*))0x749B20)(clump);     // RpClumpRender
+}
+
+static bool Hidden(uint8_t* ped) {
+    for (int i = 0; i < 8; ++i) if (fxs[i].live && hidden[i] == ped && fxPose[i].n > 0 && clones[fxPose[i].model % 800]) return true;
+    return false;
+}
+static void UsePose(int slot, uint8_t* victim) {
+    Pool* pool = At<Pool*>(0xB74490);
+    hidden[slot] = victim; fxPose[slot].n = 0;
+    if (victim && pool) {
+        int i = (int)((victim - pool->objects) / PED_SIZE);
+        if (i >= 0 && i < 512 && snap[i].n > 0) { fxPose[slot] = lastPose = snap[i]; snap[i].n = 0; }
+    } else if (lastPose.n > 0) {               // preview: skin korban terakhir, di depan pemain
+        fxPose[slot] = lastPose;
+        V3 d = fxs[slot].pos - lastPose.base;
+        for (int k = 0; k < lastPose.n; ++k) *(V3*)(fxPose[slot].m + k*16 + 12) = *(V3*)(fxPose[slot].m + k*16 + 12) + d;
+        fxPose[slot].base = fxs[slot].pos;
+    }
+    if (fxPose[slot].n > 0) { fxs[slot].pos = fxPose[slot].base; fxs[slot].victim = nullptr; }
+}
+
 void RenderWorld() {
     uint8_t* me = At<uint8_t*>(0xB6F5F0);
     if (!me) return;
     HookPedOnce(me);
+    for (int i = 0; i < 8; ++i) if (fxs[i].live) DrawClone(fxs[i], fxPose[i]);
     Cosmetics();
     for (auto& f : fxs) if (f.live) DrawOne(f);
     Flush(solid); Flush(fade); Flush(glow);
@@ -502,7 +619,7 @@ void DrawEffects(ImDrawList* d, float dt) {
     for (auto& s : steps) s.age += dt;
     for (auto& f : fxs) if (f.live && (f.age += dt) >= cfg.duration) f.live = false;
     if (ImGui::GetIO().MouseDrawCursor) {
-        std::string info = "Kematian terdeteksi: " + std::to_string(deaths) + " | milik saya: " + std::to_string(mineCount);
+        std::string info = "Kematian terdeteksi: " + std::to_string(deaths) + " | milik saya: " + std::to_string(mineCount) + " | " + cloneState;
         d->AddText({20, ImGui::GetIO().DisplaySize.y * .6f}, IM_COL32(255, 220, 80, 255), info.c_str());
     }
     if (bannerTime > 0 && cfg.banner) {
