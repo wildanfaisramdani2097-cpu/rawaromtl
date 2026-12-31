@@ -70,7 +70,7 @@ static void Card(int i) {
     p.y -= lift; q.y -= lift;
     d->AddRectFilled(p, q, Mix({.09f,.06f,.16f,1}, {.24f,.08f,.45f,1}, s > h ? s : h), 12);
     d->AddRect(p, q, Mix({.3f,.2f,.5f,1}, {.35f,.6f,1,1}, s), 12, 0, 1 + s);
-    static const ImVec4 tint[FX_COUNT] = {{1,.2f,.25f,1}, {1,.78f,.25f,1}, {.25f,.9f,1,1}, {.75f,.35f,1,1}, {1,.45f,.1f,1}, {.85f,.68f,.4f,1}, {1,.95f,.75f,1}, {.65f,.4f,.2f,1}};
+    static const ImVec4 tint[FX_COUNT] = {{1,.2f,.25f,1}, {1,.78f,.25f,1}, {.25f,.9f,1,1}, {.75f,.35f,1,1}, {.75f,.4f,.18f,1}, {.85f,.68f,.4f,1}, {.3f,1,.5f,1}, {.65f,.4f,.2f,1}};
     ImVec2 c{p.x+80, p.y+34};
     ImU32 col = ImGui::GetColorU32(tint[i]);
     d->AddCircle(c, 20 + 2*sinf(t*3+i), col, 3 + i, 2);      // ikon berputar halus
@@ -80,11 +80,75 @@ static void Card(int i) {
     if (ImGui::Button((cfg.favorites & (1<<i)) ? "* Favorit" : "+ Favorit", {160, 24})) cfg.favorites ^= 1 << i;
     ImGui::EndGroup(); ImGui::PopID();
 }
+// ===== Preview beranimasi di dalam menu =====
+static void Demo(int fx, int aura) {
+    ImDrawList* d = ImGui::GetWindowDrawList();
+    ImVec2 o = ImGui::GetCursorScreenPos(), e{o.x + 250, o.y + 240};
+    ImGui::Dummy({250, 240});
+    d->AddRectFilledMultiColor(o, e, IM_COL32(16,20,40,255), IM_COL32(16,20,40,255), IM_COL32(46,36,70,255), IM_COL32(46,36,70,255));
+    d->PushClipRect(o, e, true);
+    float T = (float)ImGui::GetTime(), t = fmodf(T/3.5f, 1.f), g = o.y + 205, x = o.x + 125;
+    d->AddEllipseFilled({x, g}, {80, 12}, IM_COL32(0,0,0,140));
+    auto ease = [](float v) { v = v < 0 ? 0 : v > 1 ? 1 : v; return v*v*(3 - 2*v); };
+    auto man = [&](float cx, float cy, float arm, ImU32 c) {      // cy = posisi kaki
+        d->AddCircleFilled({cx, cy - 92}, 11, c); d->AddLine({cx, cy - 80}, {cx, cy - 42}, c, 9);
+        for (int s = -1; s <= 1; s += 2) {
+            d->AddLine({cx, cy - 74}, {cx + s*(14 + 12*sinf(arm)), cy - 74 + 30*cosf(arm)}, c, 6);
+            d->AddLine({cx, cy - 42}, {cx + s*13.f, cy - 2}, c, 7);
+        }
+    };
+    ImU32 body = IM_COL32(225,225,240,255);
+    if (aura >= 0) {
+        if (aura == 4) for (int s = -1; s <= 1; s += 2) for (int i = 0; i < 16; ++i) {
+            float k = i/15.f, fl = sinf(T*2.6f)*8;
+            d->AddBezierQuadratic({x, g - 70}, {x + s*(20 + 62*k), g - 120 + 40*k*k - fl}, {x + s*(30 + 60*k), g - 75 + 55*k - fl}, IM_COL32(255, 245 - i*4, 225 - i*9, 230), 4);
+        }
+        man(x, g, .35f, body);
+        if (aura == 2) for (int i = 0; i < 70; ++i) { float ph = fmodf(T*1.2f + i*.618f, 1.f);
+            d->AddCircleFilled({x + sinf(i*2.4f)*22*(1 - ph*.6f), g - (i%9)*11 - ph*30}, 5*(1 - ph), IM_COL32(255, (int)(200*(1-ph)) + 30, 20, (int)(190*(1-ph)))); }
+        if (aura == 3) for (int i = 0; i < 7; ++i) { ImVec2 p{x + sinf(i*5.f)*24, g - 10 - i*14.f};
+            for (int k = 0; k < 4; ++k) { ImVec2 q{p.x + sinf(floorf(T*14) + i*3 + k*9)*11, p.y - 7}; d->AddLine(p, q, IM_COL32(120,200,255,255), 2); p = q; } }
+    } else if (fx == 6) {                                          // lonceng
+        float down = 1 - ease(t/.2f), hit = 0, shake = 0;
+        for (int k = 0; k < 5; ++k) { float q = t - (.3f + .093f*k); if (q >= 0 && q < .07f) { hit = 1 - q/.07f; shake = sinf(q*700)*4*hit; } }
+        man(x, g, 1.4f + hit, body);
+        if (t < .76f) {
+            float cx = x + shake, top = g - 150 - down*160, bot = g - down*160;
+            ImVec2 p[9] = {{cx-62,bot}, {cx-48,bot-30}, {cx-42,top+50}, {cx-28,top+12}, {cx,top}, {cx+28,top+12}, {cx+42,top+50}, {cx+48,bot-30}, {cx+62,bot}};
+            d->AddConvexPolyFilled(p, 9, IM_COL32(40,230,120,70 + (int)(60*hit)));
+            d->AddPolyline(p, 9, IM_COL32(150,255,170,255), ImDrawFlags_Closed, 3);
+            for (int k = 0; k < 8; ++k) d->AddNgon({cx - 38 + k*11.f, top + 70}, 4, IM_COL32(150,255,170,220), 3 + k%3, 1.5f);
+        } else for (int i = 0; i < 30; ++i) { float q = (t - .76f)*4; ImVec2 p{x + cosf(i*2.4f)*(40 + 130*q), g - 80 + sinf(i*3.7f)*60 + 140*q*q};
+            d->AddTriangleFilled(p, {p.x + 9, p.y + 3}, {p.x + 2, p.y + 11}, IM_COL32(90,255,140,200)); }
+    } else if (fx == 4) {                                          // besi karatan
+        float up = ease((t - .2f)/.1f), sp = ease((t - .53f)/.14f)*26, lift = up*30;
+        if (t < .55f) man(x, g - lift, 1.2f + sinf(T*9), body);
+        else if (t < .75f) for (int s = -1; s <= 1; s += 2) { d->PushClipRect({s < 0 ? o.x : x + sp, o.y}, {s < 0 ? x - sp : e.x, e.y}, true); man(x + s*sp, g - lift, 1.8f, body); d->PopClipRect(); }
+        else for (int i = 0; i < 40; ++i) { float q = (t - .75f)*4; d->AddCircleFilled({x + cosf(i*2.4f)*90*q, g - 90 + sinf(i*3.1f)*40 + 120*q*q}, 3.5f, IM_COL32(170,10,15,255)); }
+        for (int s = -1; s <= 1; ++s) d->AddTriangleFilled({x + s*55.f - 7, g}, {x + s*55.f + 7, g}, {x + s*(55 - 50*up + sp*2), g - 150*up}, IM_COL32(130,75,40,255));
+    } else {
+        float lift = fx == 0 || fx == 5 || fx == 1 ? ease((t - .25f)/.6f)*45 : fx == 7 ? -ease((t - .86f)/.12f)*40 : 0;
+        if (!(fx == 2 && t > .56f)) man(x, g - lift, fx == 7 ? .1f : fx == 5 ? 2.6f : 1.8f + sinf(T*8)*.5f, body);
+        ImU32 col = fx == 0 ? IM_COL32(230,40,50,255) : fx == 1 ? IM_COL32(255,200,60,255) : fx == 2 ? IM_COL32(80,220,255,255) : fx == 3 ? IM_COL32(190,90,255,255) : IM_COL32(190,140,85,255);
+        if (fx == 0) for (int s = -1; s <= 1; s += 2) for (int i = 0; i < 9; ++i) { float k = i/8.f; d->AddCircle({x + s*100*(1-k), o.y + 10 + (g - lift - 65 - o.y)*k}, 5, col, 8, 2); }
+        if (fx == 1) { float h = ease(t/.4f)*125; d->AddTriangle({x - 70, g}, {x + 70, g}, {x, g - h}, col, 3); d->AddLine({x, g - h}, {x, o.y}, col, 2); }
+        if (fx == 2) { if (t < .56f) d->AddRect({x - 38, g - 115}, {x + 38, g}, col, 0, 0, 3);
+            else for (int i = 0; i < 45; ++i) { float q = (t - .56f)*3; ImVec2 p{x + cosf(i*2.4f)*110*q, g - 70 + sinf(i*3.7f)*40 + 110*q*q}; d->AddNgonFilled(p, 4, col, 4); } }
+        if (fx == 3) { for (int i = 1; i <= 4; ++i) d->AddEllipse({x, o.y + 55}, {i*16.f, i*6.f}, col, T*(i&1 ? 1 : -1), 6, 2); }
+        if (fx == 5) { d->AddLine({x, o.y}, {x, g - lift - 80}, col, 4); d->AddCircle({x, g - lift - 80}, 8, col, 0, 3); }
+        if (fx == 7) { float lid = ease((t - .66f)/.16f); d->AddRectFilled({x - 40, g - 22 - lift}, {x + 40, g - lift}, IM_COL32(120,70,30,255), 4);
+            d->AddRectFilled({x - 40, g - 130 + lid*25}, {x + 40, g - 22}, IM_COL32(120,70,30,(int)(240*lid)), 8);
+            if (t > .72f) d->AddText({x - 12, g - 165}, IM_COL32_WHITE, "RIP"); }
+    }
+    d->PopClipRect();
+    d->AddRect(o, e, IM_COL32(90,140,255,200), 12, 0, 2);
+}
+
 static void Cards(bool onlyFav) {
     int n = 0;
     for (int i = 0; i < FX_COUNT; ++i) {
         if (onlyFav && !(cfg.favorites & (1<<i))) continue;
-        if (n++ % 3) ImGui::SameLine();
+        if (n++ % 2) ImGui::SameLine();
         Card(i);
     }
     if (!n) ImGui::TextDisabled("Belum ada favorit.");
@@ -223,28 +287,34 @@ void DrawGui(bool& open) {
     ImGui::BeginChild("body", {630, 274}, ImGuiChildFlags_AlwaysUseWindowPadding);
     switch (page) {
     case 0: Dashboard(); break;
-    case 1: Cards(false); break;
+    case 1: case 5:
+        if (page == 5) Toggle("Acak dari favorit saat kill", cfg.randomFav);
+        ImGui::BeginChild("list", {345, 0}); Cards(page == 5); ImGui::EndChild(); ImGui::SameLine();
+        ImGui::BeginGroup(); ImGui::TextColored({1,.78f,.25f,1}, "PREVIEW: %s", FX_NAME[cfg.fx]); Demo(cfg.fx, -1); ImGui::EndGroup();
+        break;
     case 2: ImGui::RadioButton("Tanpa pet", &cfg.pet, 0); ImGui::RadioButton("Tengkorak", &cfg.pet, 1); ImGui::RadioButton("Orb roh", &cfg.pet, 2); break;
     case 3: {
-        auto row = [](const char* title, int& v, const char* const* names, int n) {
+        ImGui::BeginChild("list", {345, 0});
+        auto row = [](const char* title, int& v, const char* const* names, const int* val, int n) {
             ImGui::TextColored({1,.78f,.25f,1}, "%s", title);
             ImGui::PushID(title);
             for (int i = 0; i < n; ++i) {
                 if (i) ImGui::SameLine();
-                bool sel = v == i;
+                bool sel = v == val[i];
                 if (sel) ImGui::PushStyleColor(ImGuiCol_Button, {.25f,.48f,1,1});
-                if (ImGui::Button(names[i], {135, 44})) v = i;
+                if (ImGui::Button(names[i], {74, 40})) v = val[i];
                 if (sel) ImGui::PopStyleColor();
             }
             ImGui::PopID(); ImGui::Spacing();
         };
-        static const char* body[] = {"Mati", "Cincin", "Terbakar", "Petir"};
-        static const char* weapon[] = {"Mati", "Orb", "Api", "Petir"};
-        static const char* foot[] = {"Mati", "Cincin", "Api"};
-        row("Aura Badan", cfg.aura, body, 4); row("Aura Senjata", cfg.wpnAura, weapon, 4); row("Aura Kaki", cfg.steps, foot, 3);
+        static const char* body[] = {"Mati", "Terbakar", "Petir", "Sayap"}; static const int bv[] = {0, 2, 3, 4};
+        static const char* weapon[] = {"Mati", "Orb", "Api", "Petir"}; static const char* foot[] = {"Mati", "Cincin", "Api"};
+        static const int val[] = {0, 1, 2, 3};
+        row("Aura Badan", cfg.aura, body, bv, 4); row("Aura Senjata", cfg.wpnAura, weapon, val, 4); row("Aura Kaki", cfg.steps, foot, val, 3);
+        ImGui::EndChild(); ImGui::SameLine();
+        ImGui::BeginGroup(); ImGui::TextColored({1,.78f,.25f,1}, "PREVIEW AURA"); Demo(0, cfg.aura == 1 ? 2 : cfg.aura); ImGui::EndGroup();
         break; }
     case 4: Toggle("Suara efek", cfg.sound); ImGui::SliderFloat("Volume", &cfg.volume, 0, 1, "%.2f"); break;
-    case 5: Toggle("Acak dari favorit saat kill", cfg.randomFav); Cards(true); break;
     case 6:
         Toggle("Kill effect aktif", cfg.enabled); 
         Toggle("Hanya kill saya", cfg.onlyMine); Toggle("Tampilkan ELIMINATED", cfg.banner);
