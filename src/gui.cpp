@@ -70,7 +70,7 @@ static void Card(int i) {
     p.y -= lift; q.y -= lift;
     d->AddRectFilled(p, q, Mix({.09f,.06f,.16f,1}, {.24f,.08f,.45f,1}, s > h ? s : h), 12);
     d->AddRect(p, q, Mix({.3f,.2f,.5f,1}, {.35f,.6f,1,1}, s), 12, 0, 1 + s);
-    static const ImVec4 tint[FX_COUNT] = {{1,.2f,.25f,1}, {1,.78f,.25f,1}, {.25f,.9f,1,1}, {.75f,.35f,1,1}, {.75f,.4f,.18f,1}, {.85f,.68f,.4f,1}, {.3f,1,.5f,1}, {.65f,.4f,.2f,1}, {.6f,.3f,1,1}, {.6f,.8f,1,1}, {.4f,1,.75f,1}, {1,.45f,.75f,1}, {.95f,.7f,.55f,1}, {.7f,.92f,1,1}, {.8f,.82f,.9f,1}};
+    static const ImVec4 tint[FX_COUNT] = {{1,.2f,.25f,1}, {1,.78f,.25f,1}, {.25f,.9f,1,1}, {.75f,.35f,1,1}, {.75f,.4f,.18f,1}, {.85f,.68f,.4f,1}, {.3f,1,.5f,1}, {.65f,.4f,.2f,1}, {.6f,.3f,1,1}, {.6f,.8f,1,1}, {.4f,1,.75f,1}, {1,.45f,.75f,1}};
     ImVec2 c{p.x+80, p.y+34};
     ImU32 col = ImGui::GetColorU32(tint[i]);
     d->AddCircle(c, 20 + 2*sinf(t*3+i), col, 3 + i, 2);      // ikon berputar halus
@@ -103,7 +103,18 @@ static void Demo(int fx, int aura) {
             float k = i/15.f, fl = sinf(T*2.6f)*8;
             d->AddBezierQuadratic({x, g - 70}, {x + s*(20 + 62*k), g - 120 + 40*k*k - fl}, {x + s*(30 + 60*k), g - 75 + 55*k - fl}, IM_COL32(255, 245 - i*4, 225 - i*9, 230), 4);
         }
+        auto hue = [&](float h, int al) { float r, gg, b; ImGui::ColorConvertHSVtoRGB(fmodf(fmodf(h, 1.f) + 1, 1.f), .85f, 1, r, gg, b); return IM_COL32((int)(r*255), (int)(gg*255), (int)(b*255), al); };
         man(x, g, .35f, body);
+        if (aura == 5) for (int i = 30; i >= 0; --i) { float q = T*2.4f - i*.17f; d->AddCircleFilled({x + cosf(q)*52, g - 60 + sinf(q*.55f)*35 + sinf(q)*10}, i ? 7 - i*.18f : 10, hue(.02f + i*.005f, 255)); }
+        if (aura == 6) for (int i = 0; i < 60; ++i) { float q = i*2.4f + T*.8f, r = 25.f + i%45; d->AddCircleFilled({x + cosf(q)*r, g - 60 + sinf(i*7.f)*55 + sinf(q)*9}, 2, hue(.55f + i*.006f, 255)); }
+        if (aura == 7) for (int i = 0; i < 40; ++i) { float ph = fmodf(T*.25f + i*.618f, 1.f); d->AddEllipseFilled({x + sinf(i*2.4f + T)*55, g - 135 + ph*135}, {4, 2.5f}, IM_COL32(255,150,200,255), T*3 + i); }
+        if (aura == 8) for (int i = 0; i < 6; ++i) { ImVec2 pt{x, g - 100 + i*12.f}; for (int k = 0; k < 5; ++k) { ImVec2 q{pt.x + (i & 1 ? 11.f : -11.f) + sinf(floorf(T*12) + i + k*7)*8, pt.y + (g - pt.y)*.3f}; d->AddLine(pt, q, IM_COL32(200,110,255,255), 2); pt = q; } }
+        if (aura == 9) { for (int i = 0; i < 30; ++i) { float ph = fmodf(T*.5f + i*.618f, 1.f); d->AddCircleFilled({x + sinf(i*2.4f)*30, g - ph*140}, 8 + 8*ph, IM_COL32(15,0,25,(int)(170*(1-ph)))); }
+            d->AddCircleFilled({x - 6, g - 118}, 3, IM_COL32(255,20,20,255)); d->AddCircleFilled({x + 6, g - 118}, 3, IM_COL32(255,20,20,255)); }
+        if (cfg.wpnAura) { d->AddLine({x + 14, g - 45}, {x + 62, g - 52}, IM_COL32(90,90,100,255), 6);
+            for (int i = 0; i < 24; ++i) d->AddCircleFilled({x + 14 + i*2.f, g - 45 - i*.29f + sinf(i*.8f - T*9)*7}, 2.2f, hue(cfg.wpnAura == 7 ? i*.04f - T : cfg.wpnAura == 6 ? .55f : cfg.wpnAura == 2 ? .06f : cfg.wpnAura == 5 ? .33f : .75f, 255)); }
+        if (cfg.steps) for (int i = 0; i < 4; ++i) { float ph = fmodf(T*.6f + i*.25f, 1.f); ImVec2 m{x - 25 - ph*80, g + 2 + (i & 1)*7.f}; int al = (int)(255*(1 - ph));
+            d->AddEllipse(m, {6 + (cfg.steps == 6 ? ph*16 : 0), 3 + (cfg.steps == 6 ? ph*6 : 0)}, hue(cfg.steps == 6 ? .55f : cfg.steps == 3 ? i*.25f + T*.2f : cfg.steps == 5 ? .9f : .07f, al), 0, 0, 3); }
         if (aura == 2) for (int i = 0; i < 70; ++i) { float ph = fmodf(T*1.2f + i*.618f, 1.f);
             d->AddCircleFilled({x + sinf(i*2.4f)*22*(1 - ph*.6f), g - (i%9)*11 - ph*30}, 5*(1 - ph), IM_COL32(255, (int)(200*(1-ph)) + 30, 20, (int)(190*(1-ph)))); }
         if (aura == 3) for (int i = 0; i < 7; ++i) { ImVec2 p{x + sinf(i*5.f)*24, g - 10 - i*14.f};
@@ -183,11 +194,17 @@ static void Icon(ImDrawList* d, int i, ImVec2 c, ImU32 col) {
     default: d->AddCircle(c, 10, col, 0, 2); L(0,-1,0,6); d->AddCircleFilled({c.x,c.y-5}, 1.8f, col);
     }
 }
+static ImU32 Neon(float h, float a = 1) {
+    float r, g, b; ImGui::ColorConvertHSVtoRGB(fmodf((float)ImGui::GetTime()*.12f + h, 1.f), .85f, 1.f, r, g, b);
+    return ImGui::GetColorU32(ImVec4(r, g, b, a));
+}
 static void Panel(ImDrawList* d, ImVec2 a, ImVec2 b, ImU32 top, ImU32 bottom) {   // kartu bergradasi, sudut bulat
     d->AddRectFilled(a, b, bottom, 14);
     d->AddRectFilledMultiColor({a.x+4, a.y+10}, {b.x-4, a.y+(b.y-a.y)*.65f}, top, top, top & 0x00FFFFFF, top & 0x00FFFFFF);
     d->AddRectFilled(a, {b.x, a.y+16}, top, 14, ImDrawFlags_RoundCornersTop);
-    d->AddRect(a, b, IM_COL32(255,255,255,28), 14);
+    float h = a.x*.0015f + a.y*.001f;
+    d->AddRect(a, b, Neon(h, .22f), 14, 0, 6); d->AddRect(a, b, Neon(h + .12f), 14, 0, 1.6f);
+    d->AddRectFilledMultiColor({a.x+14, a.y}, {b.x-14, a.y+3}, Neon(h), Neon(h+.33f), Neon(h+.33f), Neon(h));
 }
 static bool Hit(const char* id, ImVec2 a, ImVec2 size) {
     ImGui::SetCursorScreenPos(a);
@@ -273,14 +290,14 @@ void DrawGui(bool& open) {
     d->AddRectFilled(o, {o.x+70, o.y+440}, IM_COL32(10,12,20,255));
     // rel ikon
     barY += (56 + page*44.f - barY) * fminf(1, io.DeltaTime*14);
-    d->AddRectFilled({o.x+13, o.y+barY-16}, {o.x+57, o.y+barY+16}, IM_COL32(60,120,255,230), 10);
+    d->AddRectFilled({o.x+13, o.y+barY-16}, {o.x+57, o.y+barY+16}, Neon(page*.09f), 10);
     d->AddCircleFilled({o.x+35, o.y+18}, 12, IM_COL32(170,60,255,255)); d->AddText({o.x+31, o.y+11}, white, "R");
     for (int i = 0; i < 8; ++i) {
         ImGui::PushID(i);
         if (Hit("nav", {o.x+13, o.y+40+i*44.f}, {44, 32})) page = i;
         if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", PAGES[i]);
         ImGui::PopID();
-        Icon(d, ICON[i], {o.x+35, o.y+56+i*44.f}, i == page ? white : dim);
+        Icon(d, ICON[i], {o.x+35, o.y+56+i*44.f}, i == page ? white : Neon(i*.12f));
     }
     // bar atas
     SYSTEMTIME st; GetLocalTime(&st); char clock[8]; snprintf(clock, sizeof clock, "%02d:%02d", st.wHour, st.wMinute);
@@ -291,7 +308,16 @@ void DrawGui(bool& open) {
     Panel(d, {o.x+358, o.y+14}, {o.x+602, o.y+68}, IM_COL32(48,56,78,255), IM_COL32(34,40,58,255));
     d->AddText({o.x+374, o.y+24}, white, "KILL EFEK RAWA RONTOK 3.0");
     d->AddText({o.x+374, o.y+42}, dim, cfg.enabled ? "Aktif" : "Nonaktif");
-    d->AddText(nullptr, 30, {o.x+630, o.y+24}, white, clock);
+    d->AddText(nullptr, 30, {o.x+630, o.y+24}, Neon(.5f), clock);
+    for (int i = 0; i < 40; ++i) {                        // bingkai pelangi berjalan
+        float x0 = o.x + i*18.25f, x1 = x0 + 18.25f;
+        d->AddRectFilledMultiColor({x0, o.y}, {x1, o.y+3}, Neon(i/40.f), Neon((i+1)/40.f), Neon((i+1)/40.f), Neon(i/40.f));
+        d->AddRectFilledMultiColor({x0, o.y+437}, {x1, o.y+440}, Neon(1-i/40.f), Neon(1-(i+1)/40.f), Neon(1-(i+1)/40.f), Neon(1-i/40.f));
+    }
+    for (int i = 0; i < 26; ++i) {                        // gelembung warna di latar
+        float t = (float)ImGui::GetTime(), y = o.y + 430 - fmodf(t*(14 + i%5*6) + i*61.f, 420.f);
+        d->AddCircleFilled({o.x + 86 + fmodf(i*97.f, 630.f) + sinf(t + i)*9, y}, 2.f + i%4, Neon(i*.07f, .45f));
+    }
     // isi
     ImGui::SetCursorScreenPos({o.x+86, o.y+82});
     ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, {page ? 12.f : 0.f, page ? 12.f : 0.f});
@@ -311,18 +337,20 @@ void DrawGui(bool& open) {
             ImGui::TextColored({1,.78f,.25f,1}, "%s", title);
             ImGui::PushID(title);
             for (int i = 0; i < n; ++i) {
-                if (i) ImGui::SameLine();
+                if (i % 4) ImGui::SameLine();
                 bool sel = v == val[i];
-                if (sel) ImGui::PushStyleColor(ImGuiCol_Button, {.25f,.48f,1,1});
+                ImVec4 nc(0,0,0,1); ImGui::ColorConvertHSVtoRGB(fmodf(i*.13f + (float)ImGui::GetTime()*.12f, 1.f), .8f, sel ? .95f : .45f, nc.x, nc.y, nc.z);
+                ImGui::PushStyleColor(ImGuiCol_Button, nc);
                 if (ImGui::Button(names[i], {74, 40})) v = val[i];
-                if (sel) ImGui::PopStyleColor();
+                ImGui::PopStyleColor();
             }
             ImGui::PopID(); ImGui::Spacing();
         };
-        static const char* body[] = {"Mati", "Terbakar", "Petir", "Sayap"}; static const int bv[] = {0, 2, 3, 4};
-        static const char* weapon[] = {"Mati", "Orb", "Api", "Petir"}; static const char* foot[] = {"Mati", "Cincin", "Api"};
-        static const int val[] = {0, 1, 2, 3};
-        row("Aura Badan", cfg.aura, body, bv, 4); row("Aura Senjata", cfg.wpnAura, weapon, val, 4); row("Aura Kaki", cfg.steps, foot, val, 3);
+        static const char* body[] = {"Mati", "Terbakar", "Petir", "Sayap", "Naga Api", "Galaksi", "Sakura", "Listrik", "Iblis"}; static const int bv[] = {0, 2, 3, 4, 5, 6, 7, 8, 9};
+        static const char* weapon[] = {"Mati", "Orb", "Api", "Petir", "Plasma", "Naga", "Es", "Pelangi"};
+        static const char* foot[] = {"Mati", "Cincin", "Api", "Tapak", "Ledakan", "Bunga", "Riak"};
+        static const int val[] = {0, 1, 2, 3, 4, 5, 6, 7};
+        row("Aura Badan", cfg.aura, body, bv, 9); row("Aura Senjata", cfg.wpnAura, weapon, val, 8); row("Aura Kaki", cfg.steps, foot, val, 7);
         ImGui::EndChild(); ImGui::SameLine();
         ImGui::BeginGroup(); ImGui::TextColored({1,.78f,.25f,1}, "PREVIEW AURA"); Demo(0, cfg.aura == 1 ? 2 : cfg.aura); ImGui::EndGroup();
         break; }
@@ -343,7 +371,7 @@ void DrawGui(bool& open) {
     for (int i = 0; i < 4; ++i) {
         ImVec2 a{o.x+98+i*104.f, o.y+382};
         if (Hit(dock[i].name, a, {96, 34})) *dock[i].v = !*dock[i].v;
-        d->AddRectFilled(a, {a.x+96, a.y+34}, *dock[i].v ? IM_COL32(60,120,255,220) : IM_COL32(255,255,255,ImGui::IsItemHovered() ? 40 : 16), 11);
+        d->AddRectFilled(a, {a.x+96, a.y+34}, *dock[i].v ? Neon(i*.17f, .85f) : IM_COL32(255,255,255,ImGui::IsItemHovered() ? 40 : 16), 11);
         d->AddText({a.x+48-ImGui::CalcTextSize(dock[i].name).x/2, a.y+10}, white, dock[i].name);
     }
     if (Hit("save", {o.x+626, o.y+382}, {78, 34})) { SaveConfig(); open = false; }
