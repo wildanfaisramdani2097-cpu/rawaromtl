@@ -5,6 +5,11 @@
 #include <vector>
 #include <cstring>
 #include <cstdlib>
+#include <algorithm>
+#include <objidl.h>
+namespace Gdiplus { using std::min; using std::max; }
+#include <gdiplus.h>
+#pragma comment(lib, "gdiplus.lib")
 
 // Alamat GTA SA 1.0 US (diverifikasi versinya di main.cpp). Semua hanya DIBACA.
 template<class T> static T& At(uintptr_t a) { return *reinterpret_cast<T*>(a); }
@@ -64,8 +69,6 @@ void PreviewEffect(int type) {
 }
 
 static int PickFx() {
-    static int turn;
-    if (cfg.cycle && !cfg.randomFav) return turn++ % FX_COUNT;
     if (!cfg.randomFav || !cfg.favorites) return cfg.fx;
     int list[FX_COUNT], n = 0;
     for (int i = 0; i < FX_COUNT; ++i) if (cfg.favorites & (1 << i)) list[n++] = i;
@@ -280,6 +283,7 @@ static float Offset(const Fx& f) {
     if (f.type == 3) return Ease((t - .2f) / .7f) * 2.f;
     if (f.type == 2) return Ease((t - .2f) / .5f) * .7f;
     if (f.type == 4) return -Sink(t) * cfg.scale;
+    if (f.type == 7) return -Ease((t - .86f) / .12f) * 1.3f;
     if (f.type == 6) { float x = (t - .42f) / .45f; x = x < 0 ? 0 : x > 1 ? 1 : x; return .45f*Ease((t - .2f) / .2f) - x*x*3.2f; }
     if (f.type == 5) return Ease((t - .2f) / .75f) * 4.5f;
     return 0;
@@ -515,6 +519,63 @@ static void HellHole(V3 ground, float R, float a) {          // lubang neraka
     }
 }
 
+// ===== Peti Mati kayu: serat kayu dihitung per titik =====
+static uint32_t Wood(float u, float v, float a) {
+    float g = sinf(v*75 + sinf(u*6 + v*9)*2.6f) * .5f + .5f;
+    g = g*g*g + .12f*sinf(u*41 + v*133) + .1f*sinf(u*3.3f);
+    return Rgb(.23f + .2f*g, .11f + .11f*g, .05f + .05f*g, a);
+}
+static void Plank(V3 a, V3 b, V3 c, V3 d, float a0, float length) {   // a-b sisi bawah, d-c sisi atas
+    V3 n = Norm(Cross(b - a, d - a));
+    auto P = [&](float u, float v) { V3 x = a + (b - a)*u, y = d + (c - d)*u; return x + (y - x)*v; };
+    for (int i = 0; i < 20; ++i) for (int j = 0; j < 8; ++j) {
+        float u0 = i/20.f, u1 = (i+1)/20.f, v0 = j/8.f, v1 = (j+1)/8.f;
+        TriN(solid, P(u0,v0), n, Wood(u0*length, v0*.45f, a0), P(u1,v0), n, Wood(u1*length, v0*.45f, a0), P(u1,v1), n, Wood(u1*length, v1*.45f, a0));
+        TriN(solid, P(u0,v0), n, Wood(u0*length, v0*.45f, a0), P(u1,v1), n, Wood(u1*length, v1*.45f, a0), P(u0,v1), n, Wood(u0*length, v1*.45f, a0));
+    }
+}
+static void Coffin(V3 feet, V3 fwd, float t, float a, float s) {
+    V3 head = fwd * -1.f, side = Norm(Cross(head, {0,0,1}));
+    float up = Ease((t - .18f) / .2f), sink = Ease((t - .86f) / .12f) * 1.3f;
+    V3 org = feet + V3{0,0,-.55f*(1 - up) - sink + .02f};
+    const float U[6] = {-.12f, 1.45f, 2.08f, 2.08f, 1.45f, -.12f}, W[6] = {.27f, .47f, .3f, -.3f, -.47f, -.27f};
+    V3 lo[6], hi[6];
+    for (int i = 0; i < 6; ++i) { lo[i] = org + head*U[i] + side*(W[i]*s); hi[i] = lo[i] + V3{0,0,.42f}; }
+    uint32_t gold = Rgb(.95f, .73f, .25f, a), velvet = Rgb(.45f, .03f, .07f, a);
+    for (int i = 0; i < 6; ++i) {
+        int j = (i+1) % 6;
+        Plank(lo[i], lo[j], hi[j], hi[i], a, 1.6f);
+        Tube(solid, hi[i], hi[j], .022f, gold, 6); Tube(solid, lo[i], lo[j], .018f, gold, 6); Tube(solid, lo[i], hi[i], .018f, gold, 6);
+        V3 mid = (lo[i] + lo[j]) * .5f + V3{0,0,.21f};
+        Sphere(solid, mid + Norm(mid - (org + head*.98f + V3{0,0,.21f}))*.04f, .035f, gold, 8, 6);   // paku emas
+    }
+    V3 c = org + head*.98f + V3{0,0,.05f};
+    for (int i = 0; i < 6; ++i) Tri(solid, c, lo[i] + V3{0,0,.05f}, lo[(i+1)%6] + V3{0,0,.05f}, velvet);
+    // tutup: berengsel di satu sisi, menutup setelah korban rebah
+    float ang = (1 - Ease((t - .66f) / .16f)) * 1.95f;
+    V3 h0 = hi[0], h1 = hi[1];
+    auto Lid = [&](int i, float lift) {
+        V3 q = org + head*U[i] + side*(W[i]*s) + V3{0,0,.43f + lift};
+        V3 hinge = org + head*U[i] + side*(.47f*s) + V3{0,0,.43f};
+        V3 r = q - hinge; float w = r.x*side.x + r.y*side.y;
+        return hinge + side*(w*cosf(ang) - r.z*sinf(ang)*-1.f) + V3{0,0,-w*sinf(ang) + r.z*cosf(ang)};
+    };
+    (void)h0; (void)h1;
+    V3 top = (Lid(0,.1f) + Lid(3,.1f)) * .5f;
+    for (int i = 0; i < 6; ++i) {
+        int j = (i+1) % 6;
+        Plank(Lid(i,0), Lid(j,0), Lid(j,.1f), Lid(i,.1f), a, 1.6f);
+        Tube(solid, Lid(i,.1f), Lid(j,.1f), .022f, gold, 6);
+    }
+    Plank(Lid(0,.1f), Lid(1,.1f), Lid(4,.1f), Lid(5,.1f), a, 1.6f);
+    Plank(Lid(1,.1f), Lid(2,.1f), Lid(3,.1f), Lid(4,.1f), a, .7f);
+    V3 along = Norm(Lid(1,.1f) - Lid(4,.1f)), axis = Norm((Lid(1,.1f) + Lid(4,.1f))*.5f - (Lid(0,.1f) + Lid(5,.1f))*.5f);
+    V3 cross = (Lid(1,.14f) + Lid(4,.14f)) * .5f;
+    Tube(solid, cross - axis*.55f, cross + axis*.35f, .032f, gold, 8); Tube(solid, cross - along*.22f, cross + along*.22f, .032f, gold, 8);
+    (void)top;
+}
+
+static V3 Facing(int slot);
 static void DrawOne(const Fx& f) {
     float t = f.age / cfg.duration, s = cfg.scale;
     float a = t > .8f ? (1-t)*5 : 1, rise = t < .55f ? t/.55f : 1;
@@ -568,6 +629,7 @@ static void DrawOne(const Fx& f) {
         Soft(glow, p, 1.4f*s, Col(a*.22f));
         break; }
     case 4: HellHands(f, t, a, s); break;
+    case 7: Coffin({p.x, p.y, p.z - .97f}, Facing((int)(&f - fxs)), t, a, s); break;
     case 6: {
         V3 floor{p.x, p.y, p.z - .97f};
         lampPos = floor + V3{0,0,.3f};
@@ -681,7 +743,7 @@ static void DrawClone(const Fx& f, const Pose& p) {
         V3 pivot = pos(first);
         for (int i = 0; i < p.n; ++i) if (p.ids[i] >= first && p.ids[i] <= last) Rotate(m + i*16, pivot, axis, ang);
     };
-    int style = f.type == 6 ? 0 : styles[&f - fxs];
+    int style = f.type == 7 ? 5 : f.type == 6 ? 0 : styles[&f - fxs];
     auto arms = [&](float l, float r) { bend(32, 36, armAxis, act*l); bend(22, 26, armAxis * -1.f, act*r); };
     auto legs = [&](float l, float r) { bend(41, 44, left, act*l); bend(51, 54, left, act*r); };
     float spin = 0, lean = 0; V3 shake{0, 0, 0};
@@ -701,13 +763,27 @@ static void DrawClone(const Fx& f, const Pose& p) {
     case 3:                                            // terhempas telentang
         arms(2.4f, 2.1f + .2f*sinf(w*.5f)); legs(-.5f, -.15f); bend(42, 44, left, act*.9f);
         lean = -act*1.35f; break;
+    case 5: {                                          // pegang dada lalu rebah ke peti
+        float grab = Ease((t - .1f) / .2f);
+        auto at = [&](int a0, int a1, V3 axis, float ang) { bend(a0, a1, axis, grab*ang); };
+        at(32, 36, left, -.45f); at(22, 26, left, -.45f);
+        at(33, 36, left, -1.9f); at(23, 26, left, -1.9f);
+        at(33, 36, armAxis, -.95f); at(23, 26, armAxis * -1.f, -.95f);
+        at(4, 8, left, .45f*(1 - Ease((t - .42f) / .2f)));
+        float fall = Ease((t - .42f) / .2f), buckle = grab*(1 - fall);
+        bend(41, 44, left, -.35f*buckle); bend(51, 54, left, -.35f*buckle);
+        bend(42, 44, left, .65f*buckle); bend(52, 54, left, .65f*buckle);
+        lean = -1.5708f*fall*fall*(3 - 2*fall);
+        break; }
     default:                                           // terpelintir pusaran
         arms(1.2f + .3f*sinf(w), 2.6f); legs(.35f, -.35f); bend(52, 54, left, act*1.1f);
         spin = Ease((t - .18f) / .8f)*14.f; break;
     }
-    V3 off = V3{0, 0, Offset(f) + (lean != 0 ? act*.5f : 0)} + shake;
+    float raise = f.type == 7 ? .22f*Ease((t - .42f) / .2f) : lean != 0 ? act*.5f : 0;
+    V3 off = V3{0, 0, Offset(f) + raise} + shake;
+    V3 pivot = f.type == 7 ? p.base + V3{0,0,-.95f} : p.base;      // peti: rebah bertumpu di kaki
     for (int i = 0; i < p.n; ++i) {
-        Rotate(m + i*16, p.base, left, lean);
+        Rotate(m + i*16, pivot, left, lean);
         Rotate(m + i*16, p.base, {0,0,1}, spin);
         *(V3*)(m + i*16 + 12) = *(V3*)(m + i*16 + 12) + off;
     }
@@ -723,6 +799,16 @@ static void DrawClone(const Fx& f, const Pose& p) {
     ((void(__fastcall*)(void*, void*, bool))vt[20])(me, nullptr, lit);      // RemoveLighting
 }
 
+static V3 Facing(int slot) {                  // arah hadap dari posisi kedua bahu
+    const Pose& p = fxPose[slot];
+    V3 l{0,0,0}, r{0,0,0};
+    for (int i = 0; i < p.n; ++i) {
+        if (p.ids[i] == 32) l = *(const V3*)(p.m + i*16 + 12);
+        if (p.ids[i] == 22) r = *(const V3*)(p.m + i*16 + 12);
+    }
+    V3 left = l - r; left.z = 0;
+    return p.n ? Norm(Cross(left, {0,0,1})) : V3{0,1,0};
+}
 static bool Hidden(uint8_t* ped) {
     for (int i = 0; i < 8; ++i) if (fxs[i].live && hidden[i] == ped && fxPose[i].n > 0 && clones[fxPose[i].model % 800]) return true;
     return false;
@@ -753,6 +839,45 @@ void RenderWorld() {
     Flush(solid); Flush(fade); Flush(glow);
 }
 
+// ===== Gambar RIP dari RawaRontok/rip.png (boleh diganti) =====
+static IDirect3DTexture9* RipTexture() {
+    static IDirect3DTexture9* tex; static bool tried;
+    if (tried) return tex;
+    tried = true;
+    ULONG_PTR token; Gdiplus::GdiplusStartupInput in;
+    if (Gdiplus::GdiplusStartup(&token, &in, nullptr) != Gdiplus::Ok) return nullptr;
+    std::string path = assetDir + "rip.png";
+    {
+        Gdiplus::Bitmap bmp(std::wstring(path.begin(), path.end()).c_str());
+        int w = (int)bmp.GetWidth(), h = (int)bmp.GetHeight();
+        Gdiplus::Rect rect(0, 0, w, h); Gdiplus::BitmapData data;
+        IDirect3DDevice9* dev = *(IDirect3DDevice9**)0xC97C28;
+        if (w > 0 && w <= 1024 && h > 0 && h <= 1024 && bmp.LockBits(&rect, Gdiplus::ImageLockModeRead, PixelFormat32bppARGB, &data) == Gdiplus::Ok) {
+            D3DLOCKED_RECT lr;
+            if (SUCCEEDED(dev->CreateTexture(w, h, 1, 0, D3DFMT_A8R8G8B8, D3DPOOL_MANAGED, &tex, nullptr)) && SUCCEEDED(tex->LockRect(0, &lr, nullptr, 0))) {
+                for (int y = 0; y < h; ++y) memcpy((char*)lr.pBits + y*lr.Pitch, (char*)data.Scan0 + y*data.Stride, w*4);
+                tex->UnlockRect(0);
+            }
+            bmp.UnlockBits(&data);
+        }
+    }
+    Gdiplus::GdiplusShutdown(token);
+    return tex;
+}
+static void DrawRip(ImDrawList* d) {
+    using Screen = bool(__cdecl*)(const V3&, V3*, float*, float*, bool, bool);
+    for (auto& f : fxs) {
+        float t = f.age / cfg.duration;
+        if (!f.live || f.type != 7 || t < .7f) continue;
+        V3 at = f.pos + V3{0, 0, .2f + Ease((t - .7f) / .3f)*.7f}, s; float sw, sh;
+        IDirect3DTexture9* tex = RipTexture();
+        if (!tex || !((Screen)0x70CE30)(at, &s, &sw, &sh, false, false)) continue;
+        float k = (t - .7f) / .1f, pop = k < 1 ? k*(1.6f - .6f*k) : 1;    // muncul membal
+        float w = 150*pop, h = 175*pop, a = t > .92f ? (1 - t)/.08f : 1;
+        d->AddImage((ImTextureID)tex, {s.x - w/2, s.y - h}, {s.x + w/2, s.y}, {0,0}, {1,1}, IM_COL32(255,255,255,(int)(255*(a < 0 ? 0 : a))));
+    }
+}
+
 // Dipanggil sekali per frame dari Present: waktu efek dan tulisan ELIMINATED
 void DrawEffects(ImDrawList* d, float dt) {
     for (auto& s : steps) s.age += dt;
@@ -761,6 +886,7 @@ void DrawEffects(ImDrawList* d, float dt) {
         std::string info = "Kematian terdeteksi: " + std::to_string(deaths) + " | milik saya: " + std::to_string(mineCount) + " | " + cloneState;
         d->AddText({20, ImGui::GetIO().DisplaySize.y * .6f}, IM_COL32(255, 220, 80, 255), info.c_str());
     }
+    DrawRip(d);
     if (bannerTime > 0 && cfg.banner) {
         bannerTime -= dt;
         const char* text = "ELIMINATED";

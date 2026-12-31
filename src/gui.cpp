@@ -63,14 +63,14 @@ static void Toggle(const char* label, int& v) {          // sakelar geser
 static void Card(int i) {
     ImGui::PushID(i); ImGui::BeginGroup();
     ImVec2 p = ImGui::GetCursorScreenPos(), q{p.x+160, p.y+92};
-    if (ImGui::InvisibleButton("card", {160, 92})) { cfg.fx = i; PreviewEffect(i); }
+    if (ImGui::InvisibleButton("card", {160, 92})) { cfg.fx = i; cfg.randomFav = 0; SaveConfig(); PreviewEffect(i); }
     float h = Anim("h", ImGui::IsItemHovered() ? 1.f : 0.f), s = Anim("s", cfg.fx == i ? 1.f : 0.f);
     ImDrawList* d = ImGui::GetWindowDrawList();
     float lift = h * 3, t = (float)ImGui::GetTime();
     p.y -= lift; q.y -= lift;
     d->AddRectFilled(p, q, Mix({.09f,.06f,.16f,1}, {.24f,.08f,.45f,1}, s > h ? s : h), 12);
     d->AddRect(p, q, Mix({.3f,.2f,.5f,1}, {.35f,.6f,1,1}, s), 12, 0, 1 + s);
-    static const ImVec4 tint[FX_COUNT] = {{1,.2f,.25f,1}, {1,.78f,.25f,1}, {.25f,.9f,1,1}, {.75f,.35f,1,1}, {1,.45f,.1f,1}, {.85f,.68f,.4f,1}, {1,.95f,.75f,1}};
+    static const ImVec4 tint[FX_COUNT] = {{1,.2f,.25f,1}, {1,.78f,.25f,1}, {.25f,.9f,1,1}, {.75f,.35f,1,1}, {1,.45f,.1f,1}, {.85f,.68f,.4f,1}, {1,.95f,.75f,1}, {.65f,.4f,.2f,1}};
     ImVec2 c{p.x+80, p.y+34};
     ImU32 col = ImGui::GetColorU32(tint[i]);
     d->AddCircle(c, 20 + 2*sinf(t*3+i), col, 3 + i, 2);      // ikon berputar halus
@@ -246,7 +246,7 @@ void DrawGui(bool& open) {
     case 4: Toggle("Suara efek", cfg.sound); ImGui::SliderFloat("Volume", &cfg.volume, 0, 1, "%.2f"); break;
     case 5: Toggle("Acak dari favorit saat kill", cfg.randomFav); Cards(true); break;
     case 6:
-        Toggle("Kill effect aktif", cfg.enabled); Toggle("Ganti efek tiap kill", cfg.cycle);
+        Toggle("Kill effect aktif", cfg.enabled); 
         Toggle("Hanya kill saya", cfg.onlyMine); Toggle("Tampilkan ELIMINATED", cfg.banner);
         Toggle("Warna pelangi", cfg.rainbow); ImGui::ColorEdit3("Warna RGB", cfg.color);
         ImGui::SliderFloat("Ukuran", &cfg.scale, .5f, 2.f); ImGui::SliderFloat("Durasi (detik)", &cfg.duration, 2, 8);
@@ -257,8 +257,8 @@ void DrawGui(bool& open) {
     // dock bawah
     d = ImGui::GetWindowDrawList();
     Panel(d, {o.x+86, o.y+372}, {o.x+716, o.y+426}, IM_COL32(40,48,70,255), IM_COL32(26,32,48,255));
-    struct { const char* name; int* v; } dock[5] = {{"Kill FX", &cfg.enabled}, {"Ganti-ganti", &cfg.cycle}, {"Aura", &cfg.aura}, {"Senjata", &cfg.wpnAura}, {"Jejak", &cfg.steps}};
-    for (int i = 0; i < 5; ++i) {
+    struct { const char* name; int* v; } dock[4] = {{"Kill FX", &cfg.enabled}, {"Aura", &cfg.aura}, {"Senjata", &cfg.wpnAura}, {"Jejak", &cfg.steps}};
+    for (int i = 0; i < 4; ++i) {
         ImVec2 a{o.x+98+i*104.f, o.y+382};
         if (Hit(dock[i].name, a, {96, 34})) *dock[i].v = !*dock[i].v;
         d->AddRectFilled(a, {a.x+96, a.y+34}, *dock[i].v ? IM_COL32(60,120,255,220) : IM_COL32(255,255,255,ImGui::IsItemHovered() ? 40 : 16), 11);
