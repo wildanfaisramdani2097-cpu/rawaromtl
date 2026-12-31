@@ -169,6 +169,7 @@ static void Flush(Batch& b) {
     b.v.clear(); b.i.clear();
 }
 static V3 lampPos{0, 0, -1000};              // sumber cahaya efek yang sedang digambar
+static V3 camPos, camRight{1, 0, 0};          // diisi tiap frame dari matriks kamera
 static float Dot(V3 a, V3 b) { return a.x*b.x + a.y*b.y + a.z*b.z; }
 // pencahayaan per vertex: cahaya utama, pantulan, kilap, dan cahaya api dari lampPos
 static uint32_t Lit(uint32_t col, V3 p, V3 n) {
@@ -1074,6 +1075,9 @@ void RenderWorld() {
     uint8_t* me = At<uint8_t*>(0xB6F5F0);
     if (!me) return;
     HookPedOnce(me);
+    if (uint8_t* cm = At<uint8_t*>(0xB6F028 + 0x14)) {
+        camRight = At<V3>((uintptr_t)cm); camPos = At<V3>((uintptr_t)cm + 0x30);
+    }
     for (int i = 0; i < 8; ++i) if (fxs[i].live) {
         DrawClone(fxs[i], fxPose[i]);
         float t = fxs[i].age / cfg.duration;
