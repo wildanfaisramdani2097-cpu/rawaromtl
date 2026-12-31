@@ -2,8 +2,8 @@
 #include <cstdio>
 #include <cstdlib>
 
-static const char* PAGES[] = {"Dashboard", "Kill Effects", "Character Finishers", "Pets", "Character Auras",
-    "Weapon Auras", "Footstep Effects", "Sounds", "Favorites", "Settings", "About"};
+static const int ICON[] = {0, 1, 3, 4, 7, 8, 9, 10};
+static const char* PAGES[] = {"Dashboard", "Kill Effects", "Pets", "Aura", "Sounds", "Favorites", "Settings", "About"};
 
 #define FIELDS(X) X(fx) X(favorites) X(pet) X(aura) X(wpnAura) X(steps) X(enabled) X(onlyMine) X(randomFav) X(rainbow) X(sound) X(banner) X(cycle)
 void SaveConfig() {
@@ -70,7 +70,7 @@ static void Card(int i) {
     p.y -= lift; q.y -= lift;
     d->AddRectFilled(p, q, Mix({.09f,.06f,.16f,1}, {.24f,.08f,.45f,1}, s > h ? s : h), 12);
     d->AddRect(p, q, Mix({.3f,.2f,.5f,1}, {.35f,.6f,1,1}, s), 12, 0, 1 + s);
-    static const ImVec4 tint[FX_COUNT] = {{1,.2f,.25f,1}, {1,.78f,.25f,1}, {.25f,.9f,1,1}, {.75f,.35f,1,1}, {1,.45f,.1f,1}, {.85f,.68f,.4f,1}};
+    static const ImVec4 tint[FX_COUNT] = {{1,.2f,.25f,1}, {1,.78f,.25f,1}, {.25f,.9f,1,1}, {.75f,.35f,1,1}, {1,.45f,.1f,1}, {.85f,.68f,.4f,1}, {1,.95f,.75f,1}};
     ImVec2 c{p.x+80, p.y+34};
     ImU32 col = ImGui::GetColorU32(tint[i]);
     d->AddCircle(c, 20 + 2*sinf(t*3+i), col, 3 + i, 2);      // ikon berputar halus
@@ -164,13 +164,13 @@ static void Dashboard() {
     a.y += 131; b.y += 131;
     Panel(d, a, b, IM_COL32(52,62,84,255), IM_COL32(30,36,52,255));
     d->AddText({a.x+14, a.y+12}, dim, "Pintasan");
-    const int target[4] = {1, 7, 8, 9};
+    const int target[4] = {1, 3, 4, 5};
     for (int i = 0; i < 4; ++i) {
         ImVec2 m{a.x+36+i*55.f, a.y+70};
         ImGui::PushID(100+i);
         if (Hit("q", {m.x-22, m.y-22}, {44, 44})) ImGui::GetIO().UserData = (void*)(intptr_t)(target[i]+1);
         d->AddRectFilled({m.x-22,m.y-22}, {m.x+22,m.y+22}, ImGui::IsItemHovered() ? IM_COL32(70,130,255,255) : IM_COL32(20,26,40,255), 12);
-        Icon(d, target[i], m, white);
+        Icon(d, ICON[target[i]], m, white);
         ImGui::PopID();
     }
     ImGui::SetCursorScreenPos({o.x, o.y+262}); ImGui::Dummy({620, 1});
@@ -196,15 +196,15 @@ void DrawGui(bool& open) {
     d->AddRectFilledMultiColor({o.x+70, o.y}, {o.x+730, o.y+440}, IM_COL32(22,28,44,255), IM_COL32(30,36,58,255), IM_COL32(52,62,88,255), IM_COL32(20,24,38,255));
     d->AddRectFilled(o, {o.x+70, o.y+440}, IM_COL32(10,12,20,255));
     // rel ikon
-    barY += (50 + page*34.f - barY) * fminf(1, io.DeltaTime*14);
+    barY += (56 + page*44.f - barY) * fminf(1, io.DeltaTime*14);
     d->AddRectFilled({o.x+13, o.y+barY-16}, {o.x+57, o.y+barY+16}, IM_COL32(60,120,255,230), 10);
     d->AddCircleFilled({o.x+35, o.y+18}, 12, IM_COL32(170,60,255,255)); d->AddText({o.x+31, o.y+11}, white, "R");
-    for (int i = 0; i < 11; ++i) {
+    for (int i = 0; i < 8; ++i) {
         ImGui::PushID(i);
-        if (Hit("nav", {o.x+13, o.y+34+i*34.f}, {44, 32})) page = i;
+        if (Hit("nav", {o.x+13, o.y+40+i*44.f}, {44, 32})) page = i;
         if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", PAGES[i]);
         ImGui::PopID();
-        Icon(d, i, {o.x+35, o.y+50+i*34.f}, i == page ? white : dim);
+        Icon(d, ICON[i], {o.x+35, o.y+56+i*44.f}, i == page ? white : dim);
     }
     // bar atas
     SYSTEMTIME st; GetLocalTime(&st); char clock[8]; snprintf(clock, sizeof clock, "%02d:%02d", st.wHour, st.wMinute);
@@ -223,14 +223,29 @@ void DrawGui(bool& open) {
     ImGui::BeginChild("body", {630, 274}, ImGuiChildFlags_AlwaysUseWindowPadding);
     switch (page) {
     case 0: Dashboard(); break;
-    case 1: case 2: Cards(false); break;
-    case 3: ImGui::RadioButton("Tanpa pet", &cfg.pet, 0); ImGui::RadioButton("Tengkorak", &cfg.pet, 1); ImGui::RadioButton("Orb roh", &cfg.pet, 2); break;
-    case 4: Toggle("Aura karakter", cfg.aura); break;
-    case 5: Toggle("Aura senjata", cfg.wpnAura); break;
-    case 6: Toggle("Jejak kaki", cfg.steps); break;
-    case 7: Toggle("Suara efek", cfg.sound); ImGui::SliderFloat("Volume", &cfg.volume, 0, 1, "%.2f"); break;
-    case 8: Toggle("Acak dari favorit saat kill", cfg.randomFav); Cards(true); break;
-    case 9:
+    case 1: Cards(false); break;
+    case 2: ImGui::RadioButton("Tanpa pet", &cfg.pet, 0); ImGui::RadioButton("Tengkorak", &cfg.pet, 1); ImGui::RadioButton("Orb roh", &cfg.pet, 2); break;
+    case 3: {
+        auto row = [](const char* title, int& v, const char* const* names, int n) {
+            ImGui::TextColored({1,.78f,.25f,1}, "%s", title);
+            ImGui::PushID(title);
+            for (int i = 0; i < n; ++i) {
+                if (i) ImGui::SameLine();
+                bool sel = v == i;
+                if (sel) ImGui::PushStyleColor(ImGuiCol_Button, {.25f,.48f,1,1});
+                if (ImGui::Button(names[i], {135, 44})) v = i;
+                if (sel) ImGui::PopStyleColor();
+            }
+            ImGui::PopID(); ImGui::Spacing();
+        };
+        static const char* body[] = {"Mati", "Cincin", "Terbakar", "Petir"};
+        static const char* weapon[] = {"Mati", "Orb", "Api", "Petir"};
+        static const char* foot[] = {"Mati", "Cincin", "Api"};
+        row("Aura Badan", cfg.aura, body, 4); row("Aura Senjata", cfg.wpnAura, weapon, 4); row("Aura Kaki", cfg.steps, foot, 3);
+        break; }
+    case 4: Toggle("Suara efek", cfg.sound); ImGui::SliderFloat("Volume", &cfg.volume, 0, 1, "%.2f"); break;
+    case 5: Toggle("Acak dari favorit saat kill", cfg.randomFav); Cards(true); break;
+    case 6:
         Toggle("Kill effect aktif", cfg.enabled); Toggle("Ganti efek tiap kill", cfg.cycle);
         Toggle("Hanya kill saya", cfg.onlyMine); Toggle("Tampilkan ELIMINATED", cfg.banner);
         Toggle("Warna pelangi", cfg.rainbow); ImGui::ColorEdit3("Warna RGB", cfg.color);
