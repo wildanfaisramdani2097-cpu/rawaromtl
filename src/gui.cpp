@@ -8,7 +8,7 @@
 static const int ICON[] = {0, 1, 11, 4, 7, 8, 9, 10};
 static const char* PAGES[] = {"Dashboard", "Kill Effects", "Spotify", "Aura", "Sounds", "Favorites", "Settings", "About"};
 
-#define FIELDS(X) X(fx) X(favorites) X(pet) X(aura) X(wpnAura) X(steps) X(enabled) X(onlyMine) X(randomFav) X(rainbow) X(sound) X(banner) X(cycle)
+#define FIELDS(X) X(fx) X(favorites) X(pet) X(aura) X(wpnAura) X(steps) X(enabled) X(onlyMine) X(randomFav) X(rainbow) X(sound) X(banner) X(cycle) X(streak)
 void SaveConfig() {
     FILE* f = fopen((assetDir + "config.ini").c_str(), "w");
     if (!f) return;
@@ -154,9 +154,10 @@ static void Demo(int fx, int aura) {
         for (int s = -1; s <= 1; ++s) d->AddTriangleFilled({x + s*55.f - 7, g}, {x + s*55.f + 7, g}, {x + s*(55 - 50*up + sp*2), g - 150*up}, IM_COL32(130,75,40,255));
     } else {
         float lift = fx == 0 || fx == 5 || fx == 1 ? ease((t - .25f)/.6f)*45 : fx == 7 ? -ease((t - .86f)/.12f)*40 : 0;
-        if (!(fx == 2 && t > .56f)) man(x, g - lift, fx == 7 ? .1f : fx == 5 ? 2.6f : 1.8f + sinf(T*8)*.5f, body);
+        if (!(fx == 2 && t > .56f) && !(fx == 0 && t > .74f)) man(x, g - lift, fx == 7 ? .1f : fx == 5 ? 2.6f : 1.8f + sinf(T*8)*.5f, body);
         ImU32 col = fx == 0 ? IM_COL32(230,40,50,255) : fx == 1 ? IM_COL32(255,200,60,255) : fx == 2 ? IM_COL32(80,220,255,255) : fx == 3 ? IM_COL32(190,90,255,255) : IM_COL32(190,140,85,255);
-        if (fx == 0) for (int s = -1; s <= 1; s += 2) for (int e = 0; e < 2; ++e) for (int i = 0; i < 9; ++i) { float k = i/8.f, ex = x + s*(e ? 14.f : 30.f), ey = g - lift - (e ? 4 : 62); d->AddCircle({x + s*105 + (ex - x - s*105)*k, g + (ey - g)*k}, 4.5f, col, 8, 2); }
+        if (fx == 0) { for (int i = 0; i < 10; ++i) { float q = i*.628f + T*2, k = ease((t - .34f - i*.02f)/.06f), r = 85*(1 - k) + 22; ImVec2 c0{x + cosf(q)*r, g - 65 - lift + sinf(q)*r*.6f}, c1{c0.x + cosf(q)*26, c0.y + sinf(q)*16}; if (t < .74f) { d->AddLine(c0, c1, IM_COL32(215,230,255,255), 3); d->AddCircleFilled(c1, 3, IM_COL32(255,190,50,255)); } }
+            if (t > .55f) { float y = o.y - 20 + (g - 20 - o.y)*ease((t - .62f)/.11f); d->AddTriangleFilled({x - 9, y - 30}, {x + 9, y - 30}, {x, y + 10}, IM_COL32(240,245,255,255)); d->AddRectFilled({x - 9, y - 100}, {x + 9, y - 30}, IM_COL32(200,215,240,255)); d->AddRectFilled({x - 30, y - 108}, {x + 30, y - 100}, IM_COL32(255,195,60,255)); } }
         if (fx == 1) { d->AddCircleFilled({x, o.y + 55}, 20, IM_COL32(20,8,30,255)); d->AddTriangleFilled({x, o.y + 30}, {x - 48, o.y + 135}, {x + 48, o.y + 135}, IM_COL32(20,8,30,235));
             for (int s = -1; s <= 1; s += 2) d->AddCircleFilled({x + s*7.f, o.y + 56}, 3, IM_COL32(180,90,255,255));
             float q = -1.9f + 3.5f*ease((t - .46f)/.12f); d->PathArcTo({x, g - 75}, 62, q - .9f, q + .2f); d->PathStroke(IM_COL32(220,200,255,255), 0, 5); }
@@ -397,6 +398,7 @@ void DrawGui(bool& open) {
     case 6:
         Toggle("Kill effect aktif", cfg.enabled); 
         Toggle("Hanya kill saya", cfg.onlyMine); Toggle("Tampilkan ELIMINATED", cfg.banner);
+        Toggle("Kill Streak", cfg.streak); if (ImGui::Button("Tes Kill Streak", {180, 32})) streakTest = 1;
         Toggle("Warna pelangi", cfg.rainbow); ImGui::ColorEdit3("Warna RGB", cfg.color);
         ImGui::SliderFloat("Ukuran", &cfg.scale, .5f, 2.f); ImGui::SliderFloat("Durasi (detik)", &cfg.duration, 2, 8);
         break;
