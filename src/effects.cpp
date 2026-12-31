@@ -290,7 +290,7 @@ static float Offset(const Fx& f) {
     float t = f.age / cfg.duration;
     if (f.type == 0) return Ease((t - .2f) / .15f) * (.75f + .45f*fabsf(sinf(f.age*5)));
     if (f.type == 1) return 0;
-    if (f.type == 3) return Ease((t - .2f) / .7f) * 2.f;
+    if (f.type == 3) return Ease((t - .35f) / .25f) * 1.2f - Ease((t - .68f) / .22f) * 3.6f;
     if (f.type == 2) return 0;
     if (f.type == 4) return Ease((t - .22f) / .1f) * .8f;
     if (f.type == 7) return -Ease((t - .86f) / .12f) * 1.3f;
@@ -821,6 +821,7 @@ static void Spike(V3 base, V3 tip, float r, float a, float blood) {
         TriN(solid, p[0], n[0], c[0], p[2], n[2], c[2], p[3], n[3], c[3]);
     }
 }
+static void Blood(V3 o, V3 dir, float age, float floor, float a);
 static void Spikes(V3 ground, float t, float a, float s) {
     float out = Ease((t - .2f)/.1f), spread = Ease((t - .53f)/.14f), sink = Ease((t - .9f)/.1f)*2;
     V3 g = ground - V3{0,0,sink};
@@ -829,6 +830,8 @@ static void Spikes(V3 ground, float t, float a, float s) {
         float x = i*.19635f, y = x + .19635f, rx = stain*(1 + .2f*sinf(i*5.3f)), ry = stain*(1 + .2f*sinf((i+1)*5.3f));
         Tri(fade, ground + V3{0,0,.02f}, ground + V3{cosf(x)*rx, sinf(x)*rx, .02f}, ground + V3{cosf(y)*ry, sinf(y)*ry, .02f}, Rgb(.25f, 0, .01f, a*.85f));
     }
+    Blood(ground + V3{0,0,1.1f}, camRight, (t - .27f)*cfg.duration, ground.z, a);
+    Blood(ground + V3{0,0,1.3f}, camRight*-1.f, (t - .55f)*cfg.duration, ground.z, a);
     float wet = Ease((t - .25f)/.1f)*.55f;
     Spike(g + V3{0,0,-.3f}, g + V3{0,0,-.3f + 3.4f*out}, .11f*s, a, wet);
     for (int i = -1; i <= 1; i += 2) {                               // dua bilah membelah
@@ -951,6 +954,116 @@ static void Extra(const Fx& f, float t, float a, float s, V3 g) {
     }
 }
 
+// ===== Darah: semburan, tetesan memanjang, genangan =====
+static void Blood(V3 o, V3 dir, float age, float floor, float a) {
+    if (age < 0) return;
+    for (int i = 0; i < 90; ++i) {
+        float r1 = sinf(i*12.9f), r2 = sinf(i*39.3f), r3 = fabsf(sinf(i*7.7f)), born = fmodf(i*.0137f, .35f), q = age - born;
+        if (q < 0) continue;
+        V3 v = dir*(1.2f + 2.4f*r3) + V3{r1*.9f, r2*.9f, .6f + r3*1.8f};
+        float zq = o.z + v.z*q - 4.9f*q*q;
+        V3 x = o + V3{v.x*q, v.y*q, v.z*q - 4.9f*q*q};
+        float size = .014f + .022f*fabsf(r2);
+        if (zq > floor + .03f) Cone(solid, x, x - Norm(v + V3{0,0,-9.8f*q})*(size*5), size, .002f, Rgb(.5f, 0, .015f, a), 7);
+        else {                                             // sudah jatuh: bercak di lantai
+            float land = (v.z + sqrtf(v.z*v.z + 19.6f*(o.z - floor))) / 9.8f;
+            V3 m{o.x + v.x*land, o.y + v.y*land, floor + .025f + i*.00012f};
+            float grow = size*(2.5f + fminf(2.f, (q - land)*6));
+            for (int k = 0; k < 10; ++k) { float g = k*.6283f, h = g + .6283f, w1 = 1 + .4f*sinf(i + k*3.f), w2 = 1 + .4f*sinf(i + (k+1)%10*3.f);
+                Tri(fade, m, m + V3{cosf(g)*grow*w1, sinf(g)*grow*w1, 0}, m + V3{cosf(h)*grow*w2, sinf(h)*grow*w2, 0}, Rgb(.32f, 0, .008f, a*.95f)); }
+        }
+    }
+}
+
+// ===== Sabit 3D: gagang kayu berukir dan bilah baja melengkung =====
+static void Scythe(V3 p, float t, float a, float s) {
+    float show = Ease((t - .22f)/.12f)*(1 - Ease((t - .72f)/.1f));
+    if (show <= 0) return;
+    V3 e1 = camRight*-1.f; e1.z = 0; e1 = Norm(e1); V3 e2 = Cross({0,0,1}, e1);
+    V3 pivot = p - e2*(1.45f*s) + V3{0,0,.35f};
+    float ang = -1.9f + .5f*Ease((t - .3f)/.18f)*-1 + 4.6f*Ease((t - .5f)/.1f);
+    auto H = [&](float q) { return e2*cosf(q) + e1*sinf(q); };          // q=0 : mengenai korban
+    V3 grip = pivot - H(ang)*.45f, head = pivot + H(ang)*(1.25f*s);
+    uint32_t wood = Rgb(.24f,.13f,.07f,a*show), bone = Rgb(.85f,.8f,.68f,a*show), gold = Rgb(.8f,.6f,.22f,a*show);
+    Cone(solid, grip, head, .045f, .06f, wood, 16);
+    for (int i = 0; i < 7; ++i) { V3 x = grip + (head - grip)*(.08f + i*.135f); Torus(solid, x, camRight*.062f, {0,0,.062f}, .012f, gold, 14, 6); }
+    Sphere(solid, head, .13f*s, bone, 18, 12);
+    for (int e = -1; e <= 1; e += 2) Sphere(solid, head + H(ang)*(.1f*s) + V3{0,0,.02f} + Cross({0,0,1}, H(ang))*(.05f*e), .033f*s, Rgb(.7f,.2f,1,a*show), 8, 6);
+    V3 fwd = Cross({0,0,1}, H(ang)) * -1.f; if (Dot(fwd, H(ang + .2f) - H(ang)) < 0) fwd = fwd*-1.f;
+    V3 ps{}, pe{}, pm{};
+    for (int i = 0; i <= 28; ++i) {                        // bilah: punggung tebal, mata tajam
+        float k = i/28.f;
+        V3 spine = head + fwd*(k*1.25f*s) - H(ang)*(k*k*.75f*s);
+        float w = (.34f*(1 - k*k) + .004f)*s;
+        V3 edge = spine - H(ang)*w, ridge = (spine + edge)*.5f + V3{0,0,.035f*(1 - k)};
+        if (i) {
+            Quad(solid, ps, spine, ridge, pm, Rgb(.34f,.36f,.44f,a*show)); Quad(solid, pm, ridge, edge, pe, Rgb(.82f,.86f,.93f,a*show));
+            V3 dn{0,0,.022f};
+            Quad(solid, ps - dn, spine - dn, edge, pe, Rgb(.4f,.42f,.5f,a*show));
+            Tube(glow, pe, edge, .011f, Rgb(.75f,.45f,1,a*show), 5);
+        }
+        ps = spine; pe = edge; pm = ridge;
+    }
+    if (t > .5f && t < .63f) for (int i = 1; i <= 8; ++i) {       // jejak tebasan
+        float q0 = ang - i*.12f, q1 = q0 + .12f;
+        Quad(glow, pivot + H(q0)*(.9f*s), pivot + H(q0)*(1.5f*s), pivot + H(q1)*(1.5f*s), pivot + H(q1)*(.9f*s), Rgb(.7f,.4f,1,a*.3f*(1 - i/9.f)));
+    }
+}
+
+// ===== Rantai penyiksa: mata rantai besi tebal, ujung membara =====
+static void HeavyChain(V3 from, V3 to, float a, float shake, float seed) {
+    V3 d = to - from; float len = sqrtf(Dot(d, d));
+    int n = (int)(len/.17f); if (n < 1) return; if (n > 24) n = 24;
+    V3 dir = Norm(d), u = Norm(Cross(dir, fabsf(dir.z) < .9f ? V3{0,0,1} : V3{1,0,0})), w = Cross(dir, u);
+    for (int i = 0; i < n; ++i) {
+        float k = (i + .5f)/n, hot = k*k*k;
+        V3 c = from + d*k + u*(sinf(k*3.1416f)*sinf(clockT*38 + i + seed)*shake);
+        V3 side = (i & 1) ? w : u;
+        uint32_t col = Rgb(.3f + .7f*hot, .3f + .12f*hot, .33f - .28f*hot, a);
+        Torus(solid, c, dir*.125f, side*.072f, .027f, col, 16, 8);
+        if (hot > .45f) Soft(glow, c, .16f, Rgb(1,.35f,.02f,a*hot*.35f));
+    }
+}
+static void Pillar(V3 base, V3 inward, float a, float rise) {        // tugu batu berujung tanduk
+    V3 top = base + V3{0,0,1.25f*rise} + inward*.12f;
+    Cone(solid, base, top, .2f, .11f, Rgb(.17f,.13f,.14f,a), 14);
+    for (int i = 1; i < 4; ++i) Torus(solid, base + (top - base)*(i*.27f), {.19f - i*.022f,0,0}, {0,.19f - i*.022f,0}, .025f, Rgb(.35f,.27f,.22f,a), 16, 6);
+    Sphere(solid, top, .15f, Rgb(.8f,.75f,.62f,a), 16, 10);
+    for (int e = -1; e <= 1; e += 2) { V3 side = Cross(inward, {0,0,1})*(float)e;
+        Sphere(glow, top + inward*.13f + side*.055f, .035f, Rgb(1,.2f,0,a), 8, 6);
+        Cone(solid, top + side*.1f, top + side*.28f + V3{0,0,.26f*rise}, .055f, .003f, Rgb(.6f,.52f,.4f,a), 10); }
+    Flame(top + V3{0,0,.08f}, .13f, .55f*rise, base.x*3, Rgb(1,.35f,.02f,a*.7f));
+}
+
+// ===== Tentakel Kraken =====
+static void Kraken(const Fx& f, V3 g, float t, float a, float s) {
+    float rise = Ease((t - .05f)/.3f)*(1 - Ease((t - .9f)/.1f)), wrap = Ease((t - .25f)/.3f);
+    V3 center = f.pos; center.z = g.z + .95f + Offset(f);
+    for (int i = 0; i < 44; ++i) { float q = i*2.4f, r = 1.6f*s*sqrtf((i + .5f)/44.f);       // kolam jurang
+        Soft(fade, g + V3{cosf(q + clockT)*r, sinf(q + clockT)*r, .05f}, .48f, Rgb(.02f, .01f + .05f*(i % 3 == 0), .09f, a*.85f)); }
+    for (int i = 0; i < 3; ++i) Ring(g + V3{0,0,.07f}, (.6f + i*.45f)*s, Rgb(.1f,.9f,.8f,a*.5f), .018f, clockT*(i & 1 ? 2 : -2));
+    for (int n = 0; n < 6; ++n) {
+        float base = n*1.0472f + .5f;
+        V3 prev = g; float pr = 0;
+        for (int i = 0; i <= 26; ++i) {
+            float k = i/26.f, q = base + wrap*k*k*4.2f + sinf(clockT*2.5f + n + k*4)*.22f*(1 - wrap*.6f);
+            float rad = (1.35f*(1 - k) + (.27f + .9f*(1 - wrap))*k)*s;
+            float z = k*(1.1f + .25f*(n % 3))*rise + sinf(k*3.1416f)*.45f*rise + wrap*k*Offset(f);
+            V3 x = g + V3{cosf(q)*rad, sinf(q)*rad, z > 0 ? z : 0};
+            float r = (.19f*(1 - k) + .022f)*s;
+            if (i) {
+                Cone(solid, prev, x, pr, r, Rgb(.22f + .25f*k, .06f + .1f*(n & 1), .34f + .2f*k, a), 12);
+                Sphere(solid, x, r, Rgb(.22f + .25f*k, .06f + .1f*(n & 1), .34f + .2f*k, a), 8, 4);
+                if (i % 2) { V3 in = Norm(center - x); Torus(solid, x + in*r, Norm(Cross(in, {0,0,1}))*(r*.42f), {0,0,r*.42f}, r*.15f, Rgb(.95f,.55f,.7f,a), 10, 5); }
+            }
+            prev = x; pr = r;
+        }
+        Spark(prev, .03f, Rgb(.3f,1,.9f,a));
+    }
+    for (int i = 0; i < 30; ++i) { float ph = fmodf(clockT*.6f + i*.618f, 1.f), q = i*2.4f;
+        Spark(g + V3{cosf(q)*1.1f*s, sinf(q)*1.1f*s, ph*2}, .014f, Rgb(.35f,1,.9f,a*(1 - ph))); }
+}
+
 static void DrawOne(const Fx& f) {
     float t = f.age / cfg.duration, s = cfg.scale;
     float a = t > .8f ? (1-t)*5 : 1, rise = t < .55f ? t/.55f : 1;
@@ -963,25 +1076,32 @@ static void DrawOne(const Fx& f) {
         Spark(ground + V3{cosf(ang)*(.4f+ph)*s, sinf(ang)*(.4f+ph)*s, ph*2.8f*s}, .045f, soft);
     }
     switch (f.type) {
-    case 0: {                                      // terpasung: ditarik ke atas tapi terkunci
+    case 0: {                                      // terpasung: empat tugu dan rantai besi
         int slot = (int)(&f - fxs);
-        uint32_t iron = Rgb(.95f, .18f, .12f, a), hot = Rgb(1, .45f, .05f, a);
         static const int BONE[4] = {34, 24, 44, 54};
-        float grab = Ease((t - .05f)/.18f);
+        float up = Ease(t/.18f), grab = Ease((t - .12f)/.14f), shake = .045f*grab;
+        V3 torso = BoneOf(slot, 3, p);
         for (int i = 0; i < 4; ++i) {
             float g = i*1.5708f + .78f;
-            V3 anchor = ground + V3{cosf(g)*1.7f*s, sinf(g)*1.7f*s, 0};
+            V3 out{cosf(g), sinf(g), 0}, base = ground + out*(1.75f*s), top = base + V3{0,0,1.25f*up} - out*.12f;
+            Pillar(base, out*-1.f, a, up);
             V3 limb = BoneOf(slot, BONE[i], p + V3{0,0,i < 2 ? .4f : -.6f});
-            Chain(anchor, anchor + (limb - anchor)*grab, iron);
-            Torus(solid, anchor + V3{0,0,.06f}, {.2f,0,0}, {0,.2f,0}, .05f, Rgb(.25f,.22f,.2f,a), 20, 8);
-            Cone(solid, anchor, anchor + V3{0,0,.35f}, .09f, .02f, Rgb(.3f,.24f,.2f,a), 8);
-            if (grab >= 1) { Torus(solid, limb, {.09f,0,0}, {0,.09f,0}, .028f, hot, 16, 6); Spark(limb, .03f, hot); }
-            Flame(anchor, .14f, .5f + .2f*sinf(clockT*9 + i), i*2.f, Rgb(1,.25f,.02f,a*.55f));
+            V3 start = i < 2 ? top : base + V3{0,0,.3f} - out*.2f;
+            HeavyChain(start, start + (limb - start)*grab, a, shake, i*7.f);
+            if (grab >= 1) { V3 d = Norm(limb - start), u = Norm(Cross(d, {0,0,1})), w = Cross(d, u);
+                Torus(solid, limb, u*.095f, w*.095f, .034f, Rgb(.28f,.25f,.26f,a), 24, 10); Torus(glow, limb, u*.105f, w*.105f, .008f, Rgb(1,.4f,.05f,a), 24, 4);
+                for (int k = 0; k < 6; ++k) { float ph = fmodf(clockT*2.3f + k*.167f + i*.31f, 1.f); Spark(limb + V3{sinf(k*9.f)*ph*.35f, cosf(k*7.f)*ph*.35f, ph*.3f - ph*ph*.8f}, .01f, Rgb(1,.7f,.2f,a*(1 - ph))); } }
         }
+        for (int i = 0; i < 10; ++i) { float q = i*.6283f; V3 prev = ground + V3{0,0,.03f};        // retakan membara
+            for (int k = 1; k <= 5; ++k) { float d = k*.36f*s*up, w = q + sinf(i*5.f + k*2.f)*.28f;
+                V3 x = ground + V3{cosf(w)*d, sinf(w)*d, .03f}; Tube(glow, prev, x, .028f*(1 - k/6.f), Rgb(1,.25f,0,a*(.6f + .4f*sinf(clockT*5 + i))), 4); prev = x; } }
+        Soft(glow, torso, .7f*s, Rgb(1,.2f,.02f,a*.2f*grab));
         break; }
     case 1: {                                      // sabit malaikat maut: kabut dan arwah
         for (int i = 0; i < 22; ++i) { float q = i*.286f + clockT*.4f, r = .5f + fmodf(i*.37f, 1.3f);
             Soft(fade, ground + V3{cosf(q)*r*s, sinf(q)*r*s, .15f}, .55f, Rgb(.06f,0,.1f,a*.6f)); }
+        Scythe(p, t, a, s);
+        Blood(p + V3{0,0,.3f}, camRight, (t - .555f)*cfg.duration, ground.z, a);
         if (t > .52f && t < .66f) { float k = (t - .52f)/.14f; V3 prev = p;
             for (int i = 0; i <= 20; ++i) { float q = -1.3f + 2.6f*(i/20.f)*Ease(k*2);
                 V3 x = p + camRight*(sinf(q)*1.5f) + V3{0,0,.3f + cosf(q)*.5f - q*.4f};
@@ -1050,12 +1170,7 @@ static void DrawOne(const Fx& f) {
         Soft(glow, top, 1.6f*s, Rgb(1,.85f,.45f,a*.6f));
         lampPos = {0,0,-1000};
         break; }
-    default: {
-        for (int i = 0; i < 4; ++i)
-            Ring(p + V3{0,0,2.2f*s}, (.35f + i*.3f)*s*rise, Col(a, i*.1f), .045f, clockT*((i&1) ? 2 : -2));
-        uint8_t* me = At<uint8_t*>(0xB6F5F0);
-        Skull(p + V3{0,0,rise*2.2f*s}, .42f*s, c, me ? PedPos(me) - p : V3{0,1,0});
-        }
+    default: Kraken(f, {p.x, p.y, p.z - .97f}, t, a, s); break;
     }
 }
 
@@ -1167,7 +1282,7 @@ static void DrawClone(const Fx& f, const Pose& p) {
         Reach(p, m, 22, R, left*-1.f - up*.8f + fwd*.3f, k);
     };
     float spin = 0, lean = 0; V3 shake{0, 0, 0};
-    int style = f.type == 0 ? 8 : f.type == 1 ? 3 : f.type == 2 ? 9 : f.type == 9 ? 2 : f.type == 11 ? 1 : f.type >= 8 ? 0 : f.type == 7 ? 5 : f.type == 5 ? 6 : f.type == 6 ? 7 : f.type == 4 || f.type == 2 ? 0 : styles[slot];
+    int style = f.type == 3 ? 0 : f.type == 0 ? 8 : f.type == 1 ? 3 : f.type == 2 ? 9 : f.type == 9 ? 2 : f.type == 11 ? 1 : f.type >= 8 ? 0 : f.type == 7 ? 5 : f.type == 5 ? 6 : f.type == 6 ? 7 : f.type == 4 || f.type == 2 ? 0 : styles[slot];
     switch (style) {
     case 0:                                            // meronta
         arms(1.9f + .5f*sinf(w), 1.9f + .5f*sinf(w+2));
@@ -1342,7 +1457,7 @@ void RenderWorld() {
 // ===== Gambar RIP dari RawaRontok/rip.png (boleh diganti) =====
 static IDirect3DTexture9* Tex(int id) {
     static IDirect3DTexture9* cache[4]; static bool done[4];
-    static const char* NAME[4] = {"rip.png", "reaper.png", "scythe.png", "boom.png"};
+    static const char* NAME[4] = {"rip.png", "reaper.png", "eye.png", "boom.png"};
     IDirect3DTexture9*& tex = cache[id];
     if (done[id]) return tex;
     done[id] = true;
@@ -1397,9 +1512,8 @@ static void DrawSprites(ImDrawList* d) {
         if (f.type == 1) {
             float in = Ease((t - .1f)/.2f), out = 1 - Ease((t - .82f)/.15f);
             quad(1, f.pos + V3{0, 0, 1.9f + sinf(f.age*3)*.12f}, 3.6f, 0, in*out);
-            float swing = -1.9f + 3.5f*Ease((t - .46f)/.12f);
-            quad(2, f.pos + V3{0, 0, 1.f}, 3.f, swing, Ease((t - .3f)/.1f)*(1 - Ease((t - .64f)/.1f)));
         }
+        if (f.type == 3) quad(2, f.pos + V3{0, 0, 3.3f + sinf(f.age*2)*.1f}, 2.4f, sinf(f.age*1.3f)*.08f, Ease((t - .15f)/.25f)*(1 - Ease((t - .85f)/.13f)));
         if (f.type == 2 && t >= .55f) {
             float q = (t - .55f)/.22f;
             if (q < 1) {

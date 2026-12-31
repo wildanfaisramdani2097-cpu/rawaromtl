@@ -165,7 +165,8 @@ static void Demo(int fx, int aura) {
                 for (int i = 8; i >= 0; --i) d->AddCircleFilled({m.x + i*9.f, m.y - i*8.f}, 18.f - i*1.6f, IM_COL32(255, 200 - i*18, 30, 230 - i*22)); }
             else if (t >= .55f) { float q = (t - .55f)*3; d->AddCircle({x, g - 40}, 20 + 120*q, IM_COL32(255,150,30,(int)(255*fmaxf(0, 1 - q))), 0, 6);
                 for (int i = 0; i < 45; ++i) d->AddCircleFilled({x + cosf(i*2.4f)*110*q, g - 70 + sinf(i*3.7f)*40 + 110*q*q}, 4, IM_COL32(255, 80 + i*3, 20, 255)); } }
-        if (fx == 3) { for (int i = 1; i <= 4; ++i) d->AddEllipse({x, o.y + 55}, {i*16.f, i*6.f}, col, T*(i&1 ? 1 : -1), 6, 2); }
+        if (fx == 3) { d->AddEllipseFilled({x, g}, {75, 14}, IM_COL32(20,5,45,230)); for (int n = -2; n <= 2; ++n) { ImVec2 p{x + n*34.f, g}; for (int k = 1; k <= 10; ++k) { float u = k/10.f; ImVec2 q{x + n*34.f*(1 - u*u) + sinf(T*3 + n + u*5)*14*u, g - u*(95 - abs(n)*8)*ease(t/.3f)}; d->AddLine(p, q, IM_COL32(110 + k*8, 40, 170, 255), 12 - k); p = q; } }
+            d->AddEllipseFilled({x, o.y + 40}, {32, 16}, IM_COL32(40,230,210,230)); d->AddEllipseFilled({x + sinf(T)*8, o.y + 40}, {5, 14}, IM_COL32(5,0,15,255)); }
         if (fx == 5) { d->AddLine({x, o.y}, {x, g - lift - 80}, col, 4); d->AddCircle({x, g - lift - 80}, 8, col, 0, 3); }
         if (fx == 7) { float lid = ease((t - .66f)/.16f); d->AddRectFilled({x - 40, g - 22 - lift}, {x + 40, g - lift}, IM_COL32(120,70,30,255), 4);
             d->AddRectFilled({x - 40, g - 130 + lid*25}, {x + 40, g - 22}, IM_COL32(120,70,30,(int)(240*lid)), 8);
