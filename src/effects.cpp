@@ -5,6 +5,7 @@
 #include <vector>
 #include <cstring>
 #include <cstdlib>
+#include <cstdio>
 #include <algorithm>
 #include <objidl.h>
 namespace Gdiplus { using std::min; using std::max; }
@@ -125,7 +126,7 @@ void UpdateEffects(float dt) {
     auto kill = [&](V3 at, bool mine, uint8_t* victim = nullptr) {
         ++deaths; if (mine) ++mineCount;
         if (mine) AddStreak();
-        if (cfg.enabled && (mine || !cfg.onlyMine)) { Spawn(at, PickFx(), victim); bannerTime = 1.8f; }
+        if (cfg.enabled && (mine || !cfg.onlyMine)) { Spawn(at, PickFx(), victim); bannerTime = 2.4f; }
         streakLevel = 0;
     };
     for (int i = 0; i < pool->size && i < 512; ++i) {
@@ -324,6 +325,7 @@ static float Offset(const Fx& f) {
     if (f.type == 7) return -Ease((t - .86f) / .12f) * 1.3f;
     if (f.type == 10) return Ease((t - .3f) / .5f) * 4.8f;
     if (f.type == 11) return Ease((t - .25f) / .5f) * 1.2f;
+    if (f.type == 15) return Ease((t - .1f) / .4f) * .9f;
     if (f.type >= 8) return 0;
     if (f.type == 6) return -Ease((t - .86f) / .12f) * 1.6f;
     if (f.type == 5) return Ease((t - .2f) / .75f) * 4.5f;
@@ -583,11 +585,44 @@ static void FootStep(V3 s, V3 prev, float age, int index) {
     }
 }
 
+static void KillAura(uint8_t* me, float age, int style) {    // aura saat kill (1..6)
+    if (style < 1 || age > 2.6f) return;
+    float a = Ease(age/.25f)*(1 - Ease((age - 1.9f)/.7f));
+    V3 p = PedPos(me), feet = p + V3{0,0,-.95f};
+    auto C = [&](float al, float k) {
+        static const float RGB[5][3] = {{1,.76f,.16f}, {1,.32f,.03f}, {.5f,.85f,1}, {.62f,.62f,1}, {.5f,.06f,.75f}};
+        if (style >= 6) return Hue(k + clockT*.25f, al);
+        const float* c = RGB[style - 1]; return Rgb(c[0], c[1] + k*.12f, c[2], al);
+    };
+    const unsigned BONE[] = {5, 3, 32, 33, 34, 22, 23, 24, 41, 42, 43, 51, 52, 53};
+    V3 b[14];
+    for (int i = 0; i < 14; ++i) {
+        b[i] = BonePos(me, BONE[i]);
+        Soft(glow, b[i], .2f, C(a*.22f, i*.05f));
+        float ph = fmodf(clockT*1.3f + i*.618f, 1.f);
+        V3 drift{sinf(i*7.f + clockT*3)*.1f, cosf(i*5.f + clockT*3)*.1f, style == 3 ? -ph*.35f : ph*.35f};
+        Spark(b[i] + drift, .012f*(1 - ph), C(a*(1 - ph), i*.07f));
+        if (style == 2) Fire(b[i], .09f*a, i*1.7f);
+        if (style == 3 && i % 2 == 0) Cone(fade, b[i], b[i] + V3{sinf(i*3.f)*.13f, cosf(i*3.f)*.13f, .09f}, .03f, .002f, C(a*.7f, 0), 5);
+        if (style == 5) Soft(fade, b[i] + V3{0,0,ph*.5f}, .14f + .16f*ph, Rgb(.04f,0,.08f,a*.5f*(1 - ph)));
+    }
+    if (style == 4) for (int i = 0; i < 13; i += 2) Bolt(b[i], b[i+1], C(a, 0), i*5.f);
+    for (int k = 0; k < 2; ++k) {
+        V3 prev = feet;
+        for (int i = 0; i <= 36; ++i) { float u = i/36.f, q = u*8 + clockT*4 + k*3.1416f, r = .46f - .18f*u;
+            V3 x = feet + V3{cosf(q)*r, sinf(q)*r, u*1.95f*Ease(age/.6f)};
+            if (i) Tube(glow, prev, x, .003f + .007f*sinf(u*3.1416f), C(a*.75f, u*.4f), 4);
+            prev = x; }
+        Spark(prev, .022f, C(a, .2f));
+    }
+    if (age < .5f) Ring(feet + V3{0,0,.05f}, .25f + age*2.6f, C(a*(1 - age*2), 0), .018f);
+}
 static void Cosmetics() {
     uint8_t* me = At<uint8_t*>(0xB6F5F0);
     if (!me || IsDead(me)) return;
     V3 p = PedPos(me);
     BodyAura(p);
+    if (cfg.aura == 10) KillAura(me, 1.f, 1);      // aura emas permanen
     if (cfg.aura == 4) Wings(me, 1.f, 1.f, cfg.scale*.55f);
     if (cfg.aura == 1 || cfg.aura == 2) {      // badan terbakar
         const unsigned id[] = {3, 4, 5, 32, 33, 34, 22, 23, 24, 41, 42, 43, 51, 52, 53};
@@ -607,6 +642,7 @@ static void Cosmetics() {
             if (At<int>((uintptr_t)info + i*16) != 24) continue;
             V3 hand = *(V3*)(mats + i*16 + 12), dir = Norm(*(V3*)(mats + i*16));      // sumbu tangan = arah laras
             V3 u = Norm(Cross(dir, fabsf(dir.z) < .9f ? V3{0,0,1} : V3{1,0,0})), v = Cross(dir, u);
+            hand = hand + V3{0,0,cfg.wpnUp} + dir*cfg.wpnFwd;
             V3 a = hand - dir*.06f, b = hand + dir*LEN[slot], prev[2] = {a, a};
             for (int k = 0; k <= 24; ++k) {
                 float q = k/24.f, ang = q*16 - clockT*7;
@@ -884,7 +920,7 @@ static void Shard(V3 c, float r, float ang, uint32_t col);
 // ===== Efek tambahan =====
 static float BurstAt(int type) {              // saat klon hilang / pecah
     switch (type) { case 0: return .74f; case 2: return .55f; case 4: return .55f; case 6: return .76f; case 8: return .85f; case 9: return .7f;
-        case 10: return .92f; case 11: return .75f; case 12: return .61f; case 113: return .7f; case 114: return .5f; default: return 2; }
+        case 10: return .92f; case 11: return .75f; case 12: return .61f; case 13: return .86f; case 14: return .85f; case 15: return .6f; case 113: return .7f; case 114: return .5f; default: return 2; }
 }
 static void Scale(float* m, int n, V3 c, V3 k) {     // regang / gepeng / susut seluruh badan
     for (int i = 0; i < n; ++i) for (int r = 0; r < 4; ++r) {
@@ -903,6 +939,8 @@ static void Warp(const Fx& f, float t, float* m, V3 base, int bones) {
         for (int i = 0; i < p.n; ++i) Rotate(m + i*16, p.base, {0,0,1}, k*k*16);
     }
     if (f.type == 11) { float k = Ease((t - .2f)/.5f) + (t > .6f ? .05f*sinf(f.age*40) : 0); Scale(m, p.n, p.base + V3{0,0,Offset(f)}, {1 + 1.3f*k, 1 + 1.3f*k, 1 + .25f*k}); }
+    if (f.type == 13) { float k = Ease((t - .68f)/.18f); Scale(m, p.n, feet, {1 + .2f*k, 1 + .2f*k, 1 - .9f*k}); }
+    if (f.type == 14) { float k = Ease((t - .25f)/.55f); Scale(m, p.n, feet, {1 + 1.1f*k, 1 + 1.1f*k, 1 - .94f*k}); }
     if (f.type == 112 && t > .45f) Scale(m, p.n, feet, {1.7f, 1.7f, .07f});
     if (f.type == 10 && t > .82f) for (int i = 0; i < p.n; ++i) *(V3*)(m + i*16 + 12) = *(V3*)(m + i*16 + 12) + V3{(t - .82f)*40, 0, (t - .82f)*12};
 }
@@ -1203,6 +1241,61 @@ static void Jaws(const Fx& f, V3 g, float t, float a, float s) {
     if (t > .61f && t < .75f) Ring(g + V3{0,0,.1f}, 1.6f + (t - .61f)*14, Rgb(.9f,.1f,.05f,a*(.75f - t)*7), .05f);
 }
 
+// ===== Es Beku, Meleleh Lava, Kupu-Kupu Jiwa =====
+static void NewFx(const Fx& f, float t, float a, V3 g) {
+    int slot = (int)(&f - fxs);
+    V3 p = f.pos;
+    if (f.type == 13) {
+        float ice = Ease((t - .12f)/.3f), gone = Ease((t - .68f)/.18f);
+        for (int i = 0; i < posedN[slot]; ++i) {                  // kristal menempel di kulit
+            V3 b = *(V3*)(posed[slot] + i*16 + 12);
+            V3 d = Norm(V3{sinf(i*12.9f), sinf(i*39.3f), sinf(i*7.7f)*.6f});
+            float len = (.08f + .1f*fabsf(sinf(i*5.f)))*ice*(1 - gone);
+            if (len > .004f) { Cone(fade, b, b + d*len, .045f*ice, .002f, Rgb(.72f,.92f,1,a*.6f), 7); Spark(b + d*len, .006f, Rgb(1,1,1,a)); }
+            if (i % 3 == 0) Soft(glow, b, .2f, Rgb(.35f,.7f,1,a*.14f*ice*(1 - gone)));
+            if (gone > 0) for (int j = 0; j < 5; ++j) { float q = (t - .68f)*cfg.duration;        // luluh jadi salju halus
+                V3 x = b + V3{sinf(i + j*2.4f)*q*.6f, cosf(i*2.f + j)*q*.6f, sinf(j*4.f + i)*.2f - q*q*.7f};
+                if (x.z < g.z + .02f) x.z = g.z + .02f; Spark(x, .012f, Rgb(.85f,.96f,1,a)); }
+        }
+        for (int i = 0; i < 30; ++i) { float q = i*2.4f + clockT*.3f, r = (.25f + fmodf(i*.37f, 1.f))*(ice + gone*.8f);
+            Soft(fade, g + V3{cosf(q)*r, sinf(q)*r, .08f + .08f*sinf(clockT + i)}, .36f, Rgb(.75f,.9f,1,a*.3f)); }
+        Ring(g + V3{0,0,.04f}, 1.2f*ice, Rgb(.7f,.9f,1,a), .02f);
+    }
+    if (f.type == 14) {
+        float melt = Ease((t - .25f)/.55f);
+        for (int i = 0; i < 46; ++i) { float q = i*2.4f, r = 1.25f*sqrtf((i + .5f)/46.f)*(.25f + .75f*melt);
+            Soft(fade, g + V3{cosf(q)*r, sinf(q)*r, .04f + i*.0002f}, .36f, Rgb(.9f, .2f + .25f*(i % 4)/4.f, 0, a*.85f*melt)); }
+        for (int i = 0; i < posedN[slot]; i += 2) { V3 b = *(V3*)(posed[slot] + i*16 + 12);
+            float ph = fmodf(clockT*1.5f + i*.31f, 1.f), z = b.z - (b.z - g.z)*ph*ph;          // tetesan lava
+            if (melt > 0 && melt < 1) { Sphere(glow, {b.x, b.y, z}, .025f, Rgb(1,.55f,.05f,a), 8, 5); Soft(glow, b, .22f, Rgb(1,.35f,0,a*.2f)); } }
+        for (int i = 0; i < 14; ++i) { float ph = fmodf(clockT*.8f + i*.618f, 1.f), q = i*2.4f, r = melt*(.2f + fmodf(i*.29f, .9f));
+            V3 x = g + V3{cosf(q)*r, sinf(q)*r, .05f};
+            if (melt > .2f) { Sphere(glow, x, .06f*sinf(ph*3.1416f), Rgb(1,.6f,.1f,a*.8f), 10, 7); Spark(x + V3{0,0,ph*1.3f}, .012f, Rgb(1,.5f,.1f,a*(1 - ph))); } }
+        Soft(glow, g + V3{0,0,.3f}, 1.7f*melt, Rgb(1,.3f,0,a*.25f));
+    }
+    if (f.type == 15) {
+        float q = (t - .42f)*cfg.duration;
+        for (int i = 0; i < 70; ++i) {
+            float born = fmodf(i*.0131f, .5f), age = q - born;
+            if (age < 0) continue;
+            V3 src = posedN[slot] ? *(V3*)(posed[slot] + (i % posedN[slot])*16 + 12) : p;
+            float ang = i*2.4f + age*1.6f, r = age*(.35f + fmodf(i*.17f, .5f));
+            V3 c = src + V3{cosf(ang)*r, sinf(ang)*r, age*(.5f + fmodf(i*.23f, .7f)) + .08f*sinf(age*7 + i)};
+            float flap = sinf(clockT*17 + i), fa = a*fminf(1, age*5);
+            V3 side{-sinf(ang), cosf(ang), 0}, fwd{cosf(ang), sinf(ang), 0};
+            uint32_t col = Hue(.52f + fmodf(i*.019f, .38f), fa);
+            for (int e = -1; e <= 1; e += 2) {                    // sayap atas dan bawah
+                V3 out = side*(e*.085f*cosf(flap*1.1f)) + V3{0,0,.065f*flap};
+                Tri(fade, c, c + out + fwd*.06f, c + out*.9f - fwd*.005f, col);
+                Tri(fade, c, c + out*.65f - fwd*.065f, c + out*.25f - fwd*.045f, col);
+            }
+            Tube(solid, c - fwd*.035f, c + fwd*.04f, .006f, Rgb(.1f,.05f,.15f,fa), 4);
+            if (i % 5 == 0) Spark(c, .02f, col);
+        }
+        Soft(glow, p, 1.2f*Ease((t - .3f)/.2f)*(1 - Ease((t - .6f)/.3f)), Rgb(.7f,.85f,1,a*.5f));
+    }
+}
+
 static void DrawOne(const Fx& f) {
     float t = f.age / cfg.duration, s = cfg.scale;
     float a = t > .8f ? (1-t)*5 : 1, rise = t < .55f ? t/.55f : 1;
@@ -1259,6 +1352,7 @@ static void DrawOne(const Fx& f) {
             for (int i = 0; i < 14; ++i) { float g = i*.449f; Flame(ground + V3{cosf(g)*1.4f*s, sinf(g)*1.4f*s, 0}, .25f, 1.3f*fade1 + .3f, i*1.3f, Rgb(1,.35f,.02f,a*.6f)); }
         }
         break; }
+    case 13: case 14: case 15: NewFx(f, t, a, {p.x, p.y, p.z - .97f}); break;
     case 12: Jaws(f, {p.x, p.y, p.z - .97f}, t, a, s); break;
     case 8: case 9: case 10: case 11: Extra(f, t, a, s, {p.x, p.y, p.z - .97f}); break;
     case 4: Spikes({p.x, p.y, p.z - .97f}, t, a, s); break;
@@ -1391,7 +1485,8 @@ static void DrawClone(const Fx& f, const Pose& p) {
     memcpy(m, p.m, p.n * 64);
     auto pos = [&](int id) { for (int i = 0; i < p.n; ++i) if (p.ids[i] == id) return *(V3*)(m + i*16 + 12); return p.base; };
     float age = f.type == 2 ? fminf(f.age, .56f*cfg.duration) : f.type == 113 ? 0 : f.age;   // kubus: beku saat pecah
-    float act = f.type == 1 ? Ease((t - .55f) / .2f) : f.type == 113 || (f.type == 112 && t > .45f) ? 0.f : Ease((t - .18f) / .2f), w = age * 9;
+    if (f.type == 13) age = fminf(f.age, .22f*cfg.duration);     // membeku
+    float act = f.type == 13 ? Ease((t - .08f) / .12f)*.4f : f.type == 14 ? Ease((t - .1f) / .2f)*.6f : f.type == 1 ? Ease((t - .55f) / .2f) : f.type == 113 || (f.type == 112 && t > .45f) ? 0.f : Ease((t - .18f) / .2f), w = age * 9;
     V3 left = pos(32) - pos(22); left.z = 0; left = Norm(left);
     V3 up{0,0,1}, fwd = Cross(left, up);
     auto bend = [&](int first, int last, V3 axis, float ang) {
@@ -1479,7 +1574,22 @@ static void DrawClone(const Fx& f, const Pose& p) {
     bool charred = f.type == 9 && t > .35f;
     bool lit = false;
     if (!charred) lit = ((bool(__fastcall*)(void*, void*))vt[19])(me, nullptr);
+    // es / lava menyatu dengan kulit: warna dicampur ke tekstur lewat texture stage
+    float mix = f.type == 13 ? Ease((t - .12f)/.3f)*.72f : f.type == 14 ? Ease((t - .15f)/.35f)*.8f : 0;
+    IDirect3DDevice9* dev = *(IDirect3DDevice9**)0xC97C28;
+    DWORD oldFactor = 0, op = D3DTOP_DISABLE, a1 = 0, a2 = 0;
+    if (mix > 0) {
+        dev->GetRenderState(D3DRS_TEXTUREFACTOR, &oldFactor);
+        dev->GetTextureStageState(1, D3DTSS_COLOROP, &op); dev->GetTextureStageState(1, D3DTSS_COLORARG1, &a1); dev->GetTextureStageState(1, D3DTSS_COLORARG2, &a2);
+        dev->SetRenderState(D3DRS_TEXTUREFACTOR, (Rgb(1,1,1,mix) & 0xFF000000) | (f.type == 13 ? 0x00A8E4FFu : 0x00FF5A08u));
+        dev->SetTextureStageState(1, D3DTSS_COLOROP, D3DTOP_BLENDFACTORALPHA);
+        dev->SetTextureStageState(1, D3DTSS_COLORARG1, D3DTA_TFACTOR); dev->SetTextureStageState(1, D3DTSS_COLORARG2, D3DTA_CURRENT);
+    }
     ((void*(__cdecl*)(void*))0x749B20)(clump);         // RpClumpRender
+    if (mix > 0) {
+        dev->SetRenderState(D3DRS_TEXTUREFACTOR, oldFactor);
+        dev->SetTextureStageState(1, D3DTSS_COLOROP, op); dev->SetTextureStageState(1, D3DTSS_COLORARG1, a1); dev->SetTextureStageState(1, D3DTSS_COLORARG2, a2);
+    }
     if (!charred) ((void(__fastcall*)(void*, void*, bool))vt[20])(me, nullptr, lit);
 }
 
@@ -1544,6 +1654,18 @@ static bool Hidden(uint8_t* ped) {
     for (int i = 0; i < 8; ++i) if (fxs[i].live && hidden[i] == ped && fxPose[i].n > 0 && clones[fxPose[i].model % 800]) return true;
     return false;
 }
+static bool SelfPose(Pose& s) {
+    uint8_t* me = At<uint8_t*>(0xB6F5F0);
+    uint8_t* h = me ? Hier(At<uint8_t*>((uintptr_t)me + 0x18)) : nullptr;
+    if (!h) return false;
+    int n = At<int>((uintptr_t)h + 4); float* mats = At<float*>((uintptr_t)h + 8); uint8_t* info = At<uint8_t*>((uintptr_t)h + 0x10);
+    int model = At<uint16_t>((uintptr_t)me + 0x22);
+    if (!mats || !info || n < 1 || n > 64 || model == 0) return false;     // CJ (model 0) tidak bisa dikloning
+    s.model = (uint16_t)model; s.n = n; s.base = PedPos(me);
+    for (int k = 0; k < n; ++k) s.ids[k] = At<int>((uintptr_t)info + k*16);
+    memcpy(s.m, mats, n*64);
+    return true;
+}
 static void UsePose(int slot, uint8_t* victim) {
     Pool* pool = At<Pool*>(0xB74490);
     hidden[slot] = victim; fxPose[slot].n = 0;
@@ -1551,37 +1673,16 @@ static void UsePose(int slot, uint8_t* victim) {
     if (victim && pool) {
         int i = (int)((victim - pool->objects) / PED_SIZE);
         if (i >= 0 && i < 512 && snap[i].n > 0) { fxPose[slot] = lastPose = snap[i]; snap[i].n = 0; }
-    } else if (lastPose.n > 0) {               // preview: skin korban terakhir, di depan pemain
-        fxPose[slot] = lastPose;
-        V3 d = fxs[slot].pos - lastPose.base;
-        for (int k = 0; k < lastPose.n; ++k) *(V3*)(fxPose[slot].m + k*16 + 12) = *(V3*)(fxPose[slot].m + k*16 + 12) + d;
+    } else if (SelfPose(fxPose[slot])) {       // preview: kloningan karakter sendiri
+        V3 d = fxs[slot].pos - fxPose[slot].base;
+        for (int k = 0; k < fxPose[slot].n; ++k) *(V3*)(fxPose[slot].m + k*16 + 12) = *(V3*)(fxPose[slot].m + k*16 + 12) + d;
         fxPose[slot].base = fxs[slot].pos;
     }
     if (fxPose[slot].n > 0) { fxs[slot].pos = fxPose[slot].base; fxs[slot].victim = nullptr; }
 }
 
 // aura kemenangan di badan pemain saat kill effect berjalan
-static void KillAura(uint8_t* me, float age) {                // kilau emas menempel di badan
-    if (age > 2.6f) return;
-    float a = Ease(age/.25f)*(1 - Ease((age - 1.9f)/.7f));
-    V3 p = PedPos(me), feet = p + V3{0,0,-.95f};
-    const unsigned BONE[] = {5, 3, 32, 33, 34, 22, 23, 24, 41, 42, 43, 51, 52, 53};
-    for (int i = 0; i < 14; ++i) {
-        V3 b = BonePos(me, BONE[i]);
-        Soft(glow, b, .2f, Rgb(1,.72f,.12f,a*.22f));
-        float ph = fmodf(clockT*1.3f + i*.618f, 1.f);
-        Spark(b + V3{sinf(i*7.f + clockT*3)*.1f, cosf(i*5.f + clockT*3)*.1f, ph*.35f}, .012f*(1 - ph), Rgb(1,.92f,.5f,a*(1 - ph)));
-    }
-    for (int k = 0; k < 2; ++k) {                                // dua benang emas tipis
-        V3 prev = feet;
-        for (int i = 0; i <= 36; ++i) { float u = i/36.f, q = u*8 + clockT*4 + k*3.1416f, r = .46f - .18f*u;
-            V3 x = feet + V3{cosf(q)*r, sinf(q)*r, u*1.95f*Ease(age/.6f)};
-            if (i) Tube(glow, prev, x, .003f + .007f*sinf(u*3.1416f), Rgb(1,.8f,.2f,a*.75f), 4);
-            prev = x; }
-        Spark(prev, .022f, Rgb(1,.97f,.75f,a));
-    }
-    if (age < .5f) Ring(feet + V3{0,0,.05f}, .25f + age*2.6f, Rgb(1,.82f,.25f,a*(1 - age*2)), .018f);
-}
+
 static void Impact(const Fx& f) {             // kilatan, gelombang, dan bara saat efek dimulai
     if (f.age > .7f) return;
     static const float HUE[13] = {.1f, .76f, .06f, .5f, .0f, .1f, .36f, .08f, .76f, .6f, .42f, .9f, .01f};
@@ -1610,7 +1711,7 @@ void RenderWorld() {
     for (auto& f : fxs) if (f.live) { DrawOne(f); Impact(f); }
     float newest = 99;
     for (auto& f : fxs) if (f.live && f.age < newest) newest = f.age;
-    if (!IsDead(me)) KillAura(me, newest);
+    if (!IsDead(me)) KillAura(me, newest, cfg.killAura);
     Flush(solid); Flush(fade); Flush(glow);
 }
 
@@ -1691,6 +1792,21 @@ void DrawEffects(ImDrawList* d, float dt) {
         d->AddText({20, ImGui::GetIO().DisplaySize.y * .6f}, IM_COL32(255, 220, 80, 255), info.c_str());
     }
     DrawRip(d);
+    if (bannerTime > 0 && cfg.banner) {          // kartu kecil di sisi kanan, tengah layar tetap bersih
+        float age = 2.4f - bannerTime; bannerTime -= dt;
+        ImVec2 screen = ImGui::GetIO().DisplaySize;
+        float in = Ease(age/.2f)*Ease(bannerTime/.3f), w = 170, x = screen.x - (w + 14)*in, y = screen.y*.38f;
+        char line[32]; snprintf(line, sizeof line, "Kill ke-%d", mineCount);
+        d->AddRectFilled({x, y}, {x + w, y + 44}, IM_COL32(14,14,22,(int)(215*in)), 8);
+        d->AddRectFilled({x, y}, {x + 4, y + 44}, IM_COL32(255,60,80,(int)(255*in)), 2);
+        ImVec2 c{x + 24, y + 22};
+        d->AddCircle(c, 10 + 5*fmaxf(0, .4f - age)*5, IM_COL32(255,200,60,(int)(255*in)), 0, 2);
+        d->AddLine({c.x - 5, c.y - 5}, {c.x + 5, c.y + 5}, IM_COL32(255,255,255,(int)(255*in)), 2);
+        d->AddLine({c.x + 5, c.y - 5}, {c.x - 5, c.y + 5}, IM_COL32(255,255,255,(int)(255*in)), 2);
+        d->AddText({x + 44, y + 6}, IM_COL32(255,215,90,(int)(255*in)), "ELIMINATED");
+        d->AddText({x + 44, y + 23}, IM_COL32(180,180,200,(int)(255*in)), line);
+        d->AddRectFilled({x + 4, y + 42}, {x + 4 + (w - 4)*(bannerTime/2.4f), y + 44}, IM_COL32(255,60,80,(int)(200*in)));
+    }
     if (cfg.mark) {                              // watermark kecil
         const char* label = "STILL WORK BY WILDAN";
         ImVec2 ts = ImGui::CalcTextSize(label); float x = ImGui::GetIO().DisplaySize.x*.5f - ts.x/2;

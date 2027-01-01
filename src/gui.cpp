@@ -8,13 +8,14 @@
 static const int ICON[] = {0, 1, 11, 4, 7, 8, 9, 10};
 static const char* PAGES[] = {"Dashboard", "Kill Effects", "Spotify", "Aura", "Sounds", "Favorites", "Settings", "About"};
 
-#define FIELDS(X) X(fx) X(favorites) X(pet) X(aura) X(wpnAura) X(steps) X(enabled) X(onlyMine) X(randomFav) X(rainbow) X(sound) X(banner) X(cycle) X(streak) X(theme) X(mark)
+#define FIELDS(X) X(fx) X(favorites) X(pet) X(aura) X(wpnAura) X(steps) X(enabled) X(onlyMine) X(randomFav) X(rainbow) X(sound) X(banner) X(cycle) X(streak) X(theme) X(mark) X(killAura)
 void SaveConfig() {
     FILE* f = fopen((assetDir + "config.ini").c_str(), "w");
     if (!f) return;
     #define W(n) fprintf(f, #n "=%d\n", cfg.n);
     FIELDS(W)
     fprintf(f, "visual=%f %f %f %f %f %f\n", cfg.color[0], cfg.color[1], cfg.color[2], cfg.scale, cfg.duration, cfg.volume);
+    fprintf(f, "weapon=%f %f\n", cfg.wpnUp, cfg.wpnFwd);
     fclose(f);
 }
 void LoadConfig() {
@@ -24,6 +25,7 @@ void LoadConfig() {
     while (fgets(line, sizeof line, f)) {
         #define R(n) sscanf(line, #n "=%d", &cfg.n);
         FIELDS(R)
+        sscanf(line, "weapon=%f %f", &cfg.wpnUp, &cfg.wpnFwd);
         sscanf(line, "visual=%f %f %f %f %f %f", &cfg.color[0], &cfg.color[1], &cfg.color[2], &cfg.scale, &cfg.duration, &cfg.volume);
     }
     fclose(f);
@@ -73,7 +75,7 @@ static void Card(int i) {
     p.y -= lift; q.y -= lift;
     d->AddRectFilled(p, q, Mix({.09f,.06f,.16f,1}, {.24f,.08f,.45f,1}, s > h ? s : h), 12);
     d->AddRect(p, q, Mix({.3f,.2f,.5f,1}, {.35f,.6f,1,1}, s), 12, 0, 1 + s);
-    static const ImVec4 tint[FX_COUNT] = {{1,.2f,.25f,1}, {1,.78f,.25f,1}, {.25f,.9f,1,1}, {.75f,.35f,1,1}, {.75f,.4f,.18f,1}, {.85f,.68f,.4f,1}, {.3f,1,.5f,1}, {.65f,.4f,.2f,1}, {.6f,.3f,1,1}, {.6f,.8f,1,1}, {.4f,1,.75f,1}, {1,.45f,.75f,1}, {.9f,.12f,.1f,1}};
+    static const ImVec4 tint[FX_COUNT] = {{1,.2f,.25f,1}, {1,.78f,.25f,1}, {.25f,.9f,1,1}, {.75f,.35f,1,1}, {.75f,.4f,.18f,1}, {.85f,.68f,.4f,1}, {.3f,1,.5f,1}, {.65f,.4f,.2f,1}, {.6f,.3f,1,1}, {.6f,.8f,1,1}, {.4f,1,.75f,1}, {1,.45f,.75f,1}, {.9f,.12f,.1f,1}, {.6f,.9f,1,1}, {1,.45f,.05f,1}, {.6f,.6f,1,1}};
     ImVec2 c{p.x+80, p.y+34};
     ImU32 col = ImGui::GetColorU32(tint[i]);
     d->AddCircle(c, 20 + 2*sinf(t*3+i), col, 3 + i, 2);      // ikon berputar halus
@@ -397,11 +399,15 @@ void DrawGui(bool& open) {
             }
             ImGui::PopID(); ImGui::Spacing();
         };
-        static const char* body[] = {"Mati", "Terbakar", "Petir", "Sayap", "Super Emas", "Galaksi", "Sakura", "Listrik", "Iblis"}; static const int bv[] = {0, 2, 3, 4, 5, 6, 7, 8, 9};
+        static const char* body[] = {"Mati", "Terbakar", "Petir", "Sayap", "Super Emas", "Galaksi", "Sakura", "Listrik", "Iblis", "Emas"}; static const int bv[] = {0, 2, 3, 4, 5, 6, 7, 8, 9, 10};
         static const char* weapon[] = {"Mati", "Orb", "Api", "Petir", "Plasma", "Galaksi", "Es", "Pelangi"};
         static const char* foot[] = {"Mati", "Cincin", "Api", "Tapak", "Ledakan", "Bunga", "Riak"};
         static const int val[] = {0, 1, 2, 3, 4, 5, 6, 7};
-        row("Aura Badan", cfg.aura, body, bv, 9); row("Aura Senjata", cfg.wpnAura, weapon, val, 8); row("Aura Kaki", cfg.steps, foot, val, 7);
+        row("Aura Badan", cfg.aura, body, bv, 10); row("Aura Senjata", cfg.wpnAura, weapon, val, 8); row("Aura Kaki", cfg.steps, foot, val, 7);
+        static const char* killName[] = {"Mati", "Emas", "Api", "Es", "Listrik", "Bayangan", "Pelangi"};
+        row("Aura Saat Kill", cfg.killAura, killName, val, 7);
+        ImGui::TextColored({1,.78f,.25f,1}, "Posisi aura senjata");
+        ImGui::SliderFloat("Naik", &cfg.wpnUp, -.15f, .3f, "%.2f"); ImGui::SliderFloat("Maju", &cfg.wpnFwd, -.3f, .4f, "%.2f");
         ImGui::EndChild(); ImGui::SameLine();
         ImGui::BeginGroup(); ImGui::TextColored({1,.78f,.25f,1}, "PREVIEW AURA"); Demo(0, cfg.aura == 1 ? 2 : cfg.aura); ImGui::EndGroup();
         break; }
@@ -421,10 +427,10 @@ void DrawGui(bool& open) {
                 if (i < 5) ImGui::SameLine();
             }
             Section("Tampilan");
-            Row("Watermark", "Label kecil di pojok layar", cfg.mark); Row("Warna efek pelangi", "Warna efek berganti", cfg.rainbow);
+            Row("Notifikasi Eliminated", "Kartu kecil di sisi kanan", cfg.banner); Row("Watermark", "Label kecil di pojok layar", cfg.mark); Row("Warna efek pelangi", "Warna efek berganti", cfg.rainbow);
             ImGui::ColorEdit3("Warna efek", cfg.color);
             ImGui::SliderFloat("Ukuran efek", &cfg.scale, .5f, 2.f); ImGui::SliderFloat("Durasi (detik)", &cfg.duration, 2, 8);
-            if (ImGui::Button("Tes Aura Emas", {180, 32})) streakTest = 1;
+            if (ImGui::Button("Tes Aura Kill", {180, 32})) streakTest = 1;
             break; }
         default:
             Section("Tentang"); ImGui::TextWrapped("Still work by Wildan. Efek kosmetik lokal."); ImGui::TextWrapped("Buka: CTRL+K, /kefek, /rawarontek, /killeffects");
