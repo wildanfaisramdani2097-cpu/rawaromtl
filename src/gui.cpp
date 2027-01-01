@@ -8,7 +8,7 @@
 static const int ICON[] = {0, 1, 11, 4, 7, 8, 9, 10};
 static const char* PAGES[] = {"Dashboard", "Kill Effects", "Spotify", "Aura", "Sounds", "Favorites", "Settings", "About"};
 
-#define FIELDS(X) X(fx) X(favorites) X(pet) X(aura) X(wpnAura) X(steps) X(enabled) X(onlyMine) X(randomFav) X(rainbow) X(sound) X(banner) X(cycle) X(streak) X(theme) X(mark) X(killAura)
+#define FIELDS(X) X(fx) X(favorites) X(pet) X(aura) X(wpnAura) X(steps) X(enabled) X(onlyMine) X(randomFav) X(rainbow) X(sound) X(banner) X(cycle) X(streak) X(theme) X(mark) X(killAura) X(hud) X(cross)
 void SaveConfig() {
     FILE* f = fopen((assetDir + "config.ini").c_str(), "w");
     if (!f) return;
@@ -75,7 +75,7 @@ static void Card(int i) {
     p.y -= lift; q.y -= lift;
     d->AddRectFilled(p, q, Mix({.09f,.06f,.16f,1}, {.24f,.08f,.45f,1}, s > h ? s : h), 12);
     d->AddRect(p, q, Mix({.3f,.2f,.5f,1}, {.35f,.6f,1,1}, s), 12, 0, 1 + s);
-    static const ImVec4 tint[FX_COUNT] = {{1,.2f,.25f,1}, {1,.78f,.25f,1}, {.25f,.9f,1,1}, {.75f,.35f,1,1}, {.75f,.4f,.18f,1}, {.85f,.68f,.4f,1}, {.3f,1,.5f,1}, {.65f,.4f,.2f,1}, {.6f,.3f,1,1}, {.6f,.8f,1,1}, {.4f,1,.75f,1}, {1,.45f,.75f,1}, {.9f,.12f,.1f,1}, {.6f,.9f,1,1}, {1,.45f,.05f,1}, {.6f,.6f,1,1}};
+    static const ImVec4 tint[FX_COUNT] = {{1,.2f,.25f,1}, {1,.78f,.25f,1}, {.25f,.9f,1,1}, {.75f,.35f,1,1}, {.75f,.4f,.18f,1}, {.85f,.68f,.4f,1}, {.3f,1,.5f,1}, {.65f,.4f,.2f,1}, {.6f,.3f,1,1}, {.6f,.8f,1,1}, {.4f,1,.75f,1}, {1,.45f,.75f,1}, {.9f,.12f,.1f,1}, {.6f,.9f,1,1}, {1,.45f,.05f,1}, {.6f,.6f,1,1}, {.7f,.5f,1,1}, {1,.35f,0,1}};
     ImVec2 c{p.x+80, p.y+34};
     ImU32 col = ImGui::GetColorU32(tint[i]);
     d->AddCircle(c, 20 + 2*sinf(t*3+i), col, 3 + i, 2);      // ikon berputar halus
@@ -313,6 +313,14 @@ void DrawGui(bool& open) {
     ImDrawList* d = ImGui::GetWindowDrawList(); ImVec2 o = ImGui::GetWindowPos(); float time = (float)ImGui::GetTime();
     for (int i = 4; i >= 1; --i) ImGui::GetBackgroundDrawList()->AddRect({o.x - i*2.f, o.y - i*2.f}, {o.x + 800 + i*2.f, o.y + ImGui::GetWindowHeight() + i*2.f}, Acc(.09f), 12 + i*2.f, 0, 3);
     d->AddRect(o, {o.x + 800, o.y + ImGui::GetWindowHeight()}, Acc(.8f), 12, 0, 1.5f);
+    d->PushClipRect(o, {o.x + 800, o.y + ImGui::GetWindowHeight()}, true);
+    for (int i = 0; i < 38; ++i) {                          // segi enam melayang warna-warni
+        float y = o.y + 500 - fmodf(time*(10 + i%7*5) + i*83.f, 520.f), px = o.x + 180 + fmodf(i*131.f, 610.f) + sinf(time*.8f + i)*18;
+        float r, gg, b; ImGui::ColorConvertHSVtoRGB(fmodf(i*.061f + time*.05f, 1.f), .8f, 1, r, gg, b);
+        d->AddNgon({px, y}, 5.f + i%5*4, ImGui::GetColorU32(ImVec4(r, gg, b, .3f)), 6, 1.5f);
+        d->AddCircleFilled({px, y}, 2.f, ImGui::GetColorU32(ImVec4(r, gg, b, .6f)));
+    }
+    d->PopClipRect();
     // bar judul
     d->AddRectFilled(o, {o.x + 800, o.y + 46}, IM_COL32(20,20,29,255), 12, ImDrawFlags_RoundCornersTop);
     float x = o.x + fmodf(time*220, 680.f);
@@ -356,6 +364,12 @@ void DrawGui(bool& open) {
             Row("Kill Effect", "Efek saat musuh tereliminasi", cfg.enabled);
             Row("Suara", "Suara efek dan penyiar", cfg.sound);
             Row("Hanya kill saya", "Abaikan kematian pemain lain", cfg.onlyMine);
+            Section("Bantuan PvP");
+            Row("Panel K/D", "Kill, mati, K/D, waktu, FPS", cfg.hud);
+            static const char* CROSS[] = {"Mati", "Titik", "Garis", "Lingkar"};
+            ImGui::Text("Crosshair (saat membidik)");
+            for (int i = 0; i < 4; ++i) { if (i) ImGui::SameLine(); ImGui::PushStyleColor(ImGuiCol_Button, cfg.cross == i ? Accent() : ImVec4(.15f,.15f,.2f,1));
+                if (ImGui::Button(CROSS[i], {144, 30})) cfg.cross = i; ImGui::PopStyleColor(); }
             Section("Efek terpilih");
             ImGui::Text("%s", FX_NAME[cfg.fx]);
             ImGui::PushStyleColor(ImGuiCol_Button, Accent());
@@ -399,11 +413,11 @@ void DrawGui(bool& open) {
             }
             ImGui::PopID(); ImGui::Spacing();
         };
-        static const char* body[] = {"Mati", "Terbakar", "Petir", "Sayap", "Super Emas", "Galaksi", "Sakura", "Listrik", "Iblis", "Emas"}; static const int bv[] = {0, 2, 3, 4, 5, 6, 7, 8, 9, 10};
-        static const char* weapon[] = {"Mati", "Orb", "Api", "Petir", "Plasma", "Galaksi", "Es", "Pelangi"};
-        static const char* foot[] = {"Mati", "Cincin", "Api", "Tapak", "Ledakan", "Bunga", "Riak"};
-        static const int val[] = {0, 1, 2, 3, 4, 5, 6, 7};
-        row("Aura Badan", cfg.aura, body, bv, 10); row("Aura Senjata", cfg.wpnAura, weapon, val, 8); row("Aura Kaki", cfg.steps, foot, val, 7);
+        static const char* body[] = {"Mati", "Terbakar", "Petir", "Sayap", "Super Emas", "Galaksi", "Sakura", "Listrik", "Iblis", "Emas", "Kristal"}; static const int bv[] = {0, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11};
+        static const char* weapon[] = {"Mati", "Orb", "Api", "Petir", "Plasma", "Galaksi", "Es", "Pelangi", "Api Biru"};
+        static const char* foot[] = {"Mati", "Cincin", "Api", "Tapak", "Ledakan", "Bunga", "Riak", "Kilat"};
+        static const int val[] = {0, 1, 2, 3, 4, 5, 6, 7, 8};
+        row("Aura Badan", cfg.aura, body, bv, 11); row("Aura Senjata", cfg.wpnAura, weapon, val, 9); row("Aura Kaki", cfg.steps, foot, val, 8);
         static const char* killName[] = {"Mati", "Emas", "Api", "Es", "Listrik", "Bayangan", "Pelangi"};
         row("Aura Saat Kill", cfg.killAura, killName, val, 7);
         ImGui::TextColored({1,.78f,.25f,1}, "Posisi aura senjata");

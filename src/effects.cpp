@@ -326,6 +326,8 @@ static float Offset(const Fx& f) {
     if (f.type == 10) return Ease((t - .3f) / .5f) * 4.8f;
     if (f.type == 11) return Ease((t - .25f) / .5f) * 1.2f;
     if (f.type == 15) return Ease((t - .1f) / .4f) * .9f;
+    if (f.type == 16) return Ease((t - .12f) / .4f) * 1.1f;
+    if (f.type == 17) { float x = (t - .34f) / .36f; x = x < 0 ? 0 : x > 1 ? 1 : x; return Ease((t - .1f) / .2f) + x*x*7.f; }
     if (f.type >= 8) return 0;
     if (f.type == 6) return -Ease((t - .86f) / .12f) * 1.6f;
     if (f.type == 5) return Ease((t - .2f) / .75f) * 4.5f;
@@ -579,9 +581,28 @@ static void FootStep(V3 s, V3 prev, float age, int index) {
             Spark(top, .012f, Rgb(1,.95f,.3f,k));
         }
     }
+    if (cfg.steps == 7) {                                       // kilat
+        for (int i = 0; i < 5; ++i) { float q = i*1.2566f + index; V3 e = s + V3{cosf(q)*(.15f + age*.6f), sinf(q)*(.15f + age*.6f), .03f};
+            if (age < .8f) Bolt(s + V3{0,0,.06f}, e, Rgb(.6f,.8f,1,1 - age/.8f), q*5); }
+        if (age < .35f) Bolt(s + V3{0,0,1.1f}, s, Rgb(1,1,1,1 - age*2.8f), index*3.f);
+        Soft(glow, s, .45f*k, Rgb(.4f,.6f,1,k*.55f));
+    }
     if (cfg.steps == 6) {                                       // riak air
         for (int i = 0; i < 3; ++i) { float r = age*.8f - i*.14f; if (r > 0) Ring(s + V3{0,0,.03f}, r, Rgb(.25f,.75f,1,k*(1 - i*.25f)), .014f); }
         if (age < .5f) for (int i = 0; i < 10; ++i) { float q = i*.628f; Spark(s + V3{cosf(q)*age*.6f, sinf(q)*age*.6f, age*1.4f - age*age*3}, .016f, Rgb(.6f,.9f,1,1 - age*2)); }
+    }
+}
+
+// ===== Aura kristal =====
+static void CrystalAura(V3 p) {
+    for (int i = 0; i < 9; ++i) {
+        float q = i*.698f + clockT*1.1f, h = sinf(clockT*1.7f + i*2.f)*.45f;
+        V3 c = p + V3{cosf(q)*.9f, sinf(q)*.9f, h}, up{0,0,.17f}, x{cosf(q + clockT)*.065f, sinf(q + clockT)*.065f, 0}, y{-x.y, x.x, 0};
+        V3 ring[4] = {c + x, c + y, c - x, c - y};
+        uint32_t col = Hue(i*.111f + clockT*.07f, 1);
+        for (int k = 0; k < 4; ++k) { Tri(solid, ring[k], ring[(k+1)%4], c + up, col); Tri(solid, ring[(k+1)%4], ring[k], c - up, col); }
+        Soft(glow, c, .26f, Hue(i*.111f + clockT*.07f, .35f));
+        Tube(glow, c, p + V3{cosf(q + .698f)*.9f, sinf(q + .698f)*.9f, sinf(clockT*1.7f + (i+1)*2.f)*.45f}, .004f, Hue(i*.111f, .6f), 3);
     }
 }
 
@@ -622,6 +643,7 @@ static void Cosmetics() {
     if (!me || IsDead(me)) return;
     V3 p = PedPos(me);
     BodyAura(p);
+    if (cfg.aura == 11) CrystalAura(p);
     if (cfg.aura == 10) KillAura(me, 1.f, 1);      // aura emas permanen
     if (cfg.aura == 4) Wings(me, 1.f, 1.f, cfg.scale*.55f);
     if (cfg.aura == 1 || cfg.aura == 2) {      // badan terbakar
@@ -658,6 +680,12 @@ static void Cosmetics() {
             if (cfg.wpnAura == 3) for (int k = 0; k < 4; ++k) Bolt(a + (b - a)*(k*.25f), a + (b - a)*(k*.25f + .25f) + u*(.05f*sinf(clockT*30 + k)), Col(1), k*5.f);
             Spark(b, .03f, Col(1));
             WeaponExtra(a, b, u, v);
+            if (cfg.wpnAura == 8) {                              // api biru
+                for (int k = 0; k <= 14; ++k) { V3 x = a + (b - a)*(k/14.f); float w = .6f + .4f*sinf(clockT*13 + k*2.1f);
+                    Flame(x, .045f, .22f*w, k*1.4f, Rgb(.05f,.35f,1,.55f)); Flame(x, .022f, .12f*w, k*2.3f, Rgb(.7f,.95f,1,.75f));
+                    if (k % 3 == 0) Soft(glow, x, .17f, Rgb(.15f,.45f,1,.28f)); }
+                for (int k = 0; k < 10; ++k) { float ph = fmodf(clockT*1.2f + k*.618f, 1.f); Spark(a + (b - a)*fmodf(k*.37f, 1.f) + V3{0,0,ph*.4f}, .01f*(1 - ph), Rgb(.5f,.85f,1,1 - ph)); }
+            }
         }
     }
     if (cfg.steps == 2) { Fire(BonePos(me, 44), .14f, 1); Fire(BonePos(me, 54), .14f, 4); }
@@ -920,7 +948,7 @@ static void Shard(V3 c, float r, float ang, uint32_t col);
 // ===== Efek tambahan =====
 static float BurstAt(int type) {              // saat klon hilang / pecah
     switch (type) { case 0: return .74f; case 2: return .55f; case 4: return .55f; case 6: return .76f; case 8: return .85f; case 9: return .7f;
-        case 10: return .92f; case 11: return .75f; case 12: return .61f; case 13: return .86f; case 14: return .85f; case 15: return .6f; case 113: return .7f; case 114: return .5f; default: return 2; }
+        case 10: return .92f; case 11: return .75f; case 12: return .61f; case 13: return .86f; case 14: return .85f; case 15: return .6f; case 16: return .62f; case 17: return .72f; case 113: return .7f; case 114: return .5f; default: return 2; }
 }
 static void Scale(float* m, int n, V3 c, V3 k) {     // regang / gepeng / susut seluruh badan
     for (int i = 0; i < n; ++i) for (int r = 0; r < 4; ++r) {
@@ -1296,6 +1324,56 @@ static void NewFx(const Fx& f, float t, float a, V3 g) {
     }
 }
 
+// ===== Supernova dan Erupsi Vulkanik =====
+static void Extra2(const Fx& f, float t, float a, V3 g) {
+    V3 p = f.pos;
+    if (f.type == 16) {
+        V3 c = p + V3{0,0,1.5f};
+        float charge = Ease((t - .1f)/.45f), q = (t - .62f)*cfg.duration;
+        if (q < 0) {                                          // energi terhisap ke korban
+            for (int i = 0; i < 90; ++i) { float ph = fmodf(clockT*1.4f + i*.618f, 1.f), u = i*2.4f, w = sinf(i*3.7f)*1.4f, d = (1 - ph)*3.2f;
+                V3 dir{cosf(u)*cosf(w), sinf(u)*cosf(w), sinf(w)};
+                Tube(glow, c + dir*d, c + dir*(d + .28f*(1 - ph)), .008f, Hue(.55f + fmodf(i*.007f, .3f), a*ph*charge), 3); }
+            for (int i = 0; i < 4; ++i) { float u = clockT*(3 + i) + i; Torus(glow, c, V3{cosf(u), sinf(u), 0}*(1.35f - charge*.7f),
+                V3{-sinf(u)*cosf(i*.8f), cosf(u)*cosf(i*.8f), sinf(i*.8f + .4f)}*(1.35f - charge*.7f), .014f, Hue(.58f + i*.07f, a), 40, 5); }
+            Soft(glow, c, .3f + charge*1.1f, Rgb(.75f,.85f,1,a*.75f*charge));
+        } else {
+            float k = fmaxf(0, 1 - q/1.25f);
+            Soft(glow, c, .8f + q*5, Rgb(1,.95f,1,a*k*k));
+            for (int i = 0; i < 3; ++i) Sphere(glow, c, .2f + q*(4.5f - i), Hue(.6f + i*.14f, a*k*(.16f - i*.03f)), 28, 18);
+            for (int i = 0; i < 4; ++i) { float r = q*(6 - i); Torus(glow, c, {r, 0, 0}, {0, r*cosf(i*.7f), r*sinf(i*.7f)}, .045f*k, Hue(.52f + i*.12f, a*k), 56, 5); }
+            for (int i = 0; i < 220; ++i) { float u = i*2.4f, w = asinf(sinf(i*7.31f)), sp = 2 + fmodf(i*.173f, 4.f);
+                V3 d{cosf(u)*cosf(w), sinf(u)*cosf(w), sinf(w)};
+                V3 x = c + d*(sp*q/(1 + q*.6f)); x.z -= .5f*q*q; if (x.z < g.z + .03f) x.z = g.z + .03f;
+                Spark(x, .018f*k + .004f, Hue(fmodf(i*.0113f, 1.f), a*k)); }
+        }
+        Ring(g + V3{0,0,.05f}, 1.6f*charge, Hue(clockT*.2f + .6f, a*.8f), .02f);
+    }
+    if (f.type == 17) {
+        float grow = Ease((t - .05f)/.22f)*(1 - Ease((t - .88f)/.12f)), erupt = Ease((t - .32f)/.08f);
+        auto cone = [&](int i, int j, V3& v, V3& n) {           // gunung batu bertekstur
+            float u = (i % 40)*.15708f, h = j/10.f, r = (2.f - 1.45f*h)*(1 + .1f*sinf((i % 40)*3.7f + j*2.9f));
+            v = g + V3{cosf(u)*r, sinf(u)*r, h*1.05f*grow}; n = Norm(V3{cosf(u), sinf(u), .9f}); };
+        if (grow > .01f) Surface(solid, 40, 10, Rgb(.2f,.12f,.09f,1), cone);
+        V3 mouth = g + V3{0,0,1.06f*grow};
+        for (int i = 0; i < 11; ++i) { float u = i*.571f; V3 prev = mouth + V3{cosf(u)*.55f, sinf(u)*.55f, .01f};   // aliran lava
+            for (int k = 1; k <= 8; ++k) { float h = 1 - k/8.f, r = (2.f - 1.45f*h)*1.09f, w = u + sinf(i*3.f + k*1.7f)*.12f;
+                V3 x = g + V3{cosf(w)*r, sinf(w)*r, h*1.05f*grow + .03f};
+                Tube(glow, prev, x, .055f*(1 - k*.07f), Rgb(1, .55f - k*.045f, 0, a*grow*Ease((t - .3f - k*.02f)/.1f)), 5); prev = x; } }
+        Soft(glow, mouth, .9f*grow, Rgb(1,.45f,.02f,a*.7f));
+        if (erupt > 0) {
+            float fade1 = 1 - Ease((t - .7f)/.2f);
+            for (int i = 0; i < 34; ++i) { float ph = fmodf(clockT*1.7f + i*.618f, 1.f), u = i*2.4f, r = .12f + ph*.75f;      // semburan
+                V3 x = mouth + V3{cosf(u)*r, sinf(u)*r, ph*7*erupt};
+                Soft(glow, x, .3f + ph*.35f, Rgb(1, .85f - .7f*ph, .05f, a*fade1*(1 - ph))); }
+            for (int i = 0; i < 16; ++i) Soft(fade, mouth + V3{sinf(i*2.4f)*(.4f + i*.08f), cosf(i*2.4f)*(.4f + i*.08f), 2.5f + i*.38f*erupt}, .5f + i*.07f, Rgb(.08f,.06f,.06f,a*.55f*erupt*grow));
+            for (int i = 0; i < 40; ++i) { float q = fmodf((t - .32f)*cfg.duration + i*.06f, 1.5f), u = i*2.4f, sp = .7f + fmodf(i*.31f, 1.8f);   // bom lava
+                V3 x = mouth + V3{cosf(u)*sp*q, sinf(u)*sp*q, (3.5f + fmodf(i*.47f, 3.f))*q - 4.5f*q*q};
+                if (x.z > g.z) { Sphere(glow, x, .05f + .04f*fmodf(i*.13f, 1.f), Rgb(1,.4f,.02f,a*fade1), 7, 5); Spark(x, .05f, Rgb(1,.6f,.1f,a*fade1*.7f)); } }
+        }
+    }
+}
+
 static void DrawOne(const Fx& f) {
     float t = f.age / cfg.duration, s = cfg.scale;
     float a = t > .8f ? (1-t)*5 : 1, rise = t < .55f ? t/.55f : 1;
@@ -1353,6 +1431,7 @@ static void DrawOne(const Fx& f) {
         }
         break; }
     case 13: case 14: case 15: NewFx(f, t, a, {p.x, p.y, p.z - .97f}); break;
+    case 16: case 17: Extra2(f, t, a, {p.x, p.y, p.z - .97f}); break;
     case 12: Jaws(f, {p.x, p.y, p.z - .97f}, t, a, s); break;
     case 8: case 9: case 10: case 11: Extra(f, t, a, s, {p.x, p.y, p.z - .97f}); break;
     case 4: Spikes({p.x, p.y, p.z - .97f}, t, a, s); break;
@@ -1792,6 +1871,34 @@ void DrawEffects(ImDrawList* d, float dt) {
         d->AddText({20, ImGui::GetIO().DisplaySize.y * .6f}, IM_COL32(255, 220, 80, 255), info.c_str());
     }
     DrawRip(d);
+    {   // bantuan PvP: hanya menampilkan info milik sendiri
+        static int lastKills; static float mark, session; static bool wasDead;
+        uint8_t* me = At<uint8_t*>(0xB6F5F0);
+        session += dt;
+        bool dead = me && IsDead(me); if (dead && !wasDead) ++myDeaths; wasDead = dead;
+        if (mineCount > lastKills) mark = .45f;
+        lastKills = mineCount;
+        ImVec2 screen = ImGui::GetIO().DisplaySize;
+        ImVec2 aim{screen.x*At<float>(0xB6EC14), screen.y*At<float>(0xB6EC10)};      // titik bidik game
+        bool armed = me && At<uint8_t>((uintptr_t)me + 0x718) > 1;
+        ImU32 cc = ImGui::ColorConvertFloat4ToU32({cfg.color[0], cfg.color[1], cfg.color[2], 1});
+        if (cfg.cross && armed && (GetAsyncKeyState(VK_RBUTTON) & 0x8000)) {
+            float r = screen.y*.012f;
+            if (cfg.cross == 1) { d->AddCircleFilled(aim, 3.2f, IM_COL32_BLACK); d->AddCircleFilled(aim, 2.f, cc); }
+            if (cfg.cross == 2) for (int q = 0; q < 4; ++q) { float x = q == 0 ? 1.f : q == 1 ? -1.f : 0.f, y = q == 2 ? 1.f : q == 3 ? -1.f : 0.f;
+                d->AddLine({aim.x + x*r*.5f, aim.y + y*r*.5f}, {aim.x + x*r*1.7f, aim.y + y*r*1.7f}, cc, 2); }
+            if (cfg.cross == 3) { d->AddCircle(aim, r*1.2f, cc, 0, 1.8f); d->AddCircleFilled(aim, 1.8f, cc); }
+        }
+        if (mark > 0) { mark -= dt; float r = screen.y*.018f*(1.4f - mark); ImU32 c = IM_COL32(255,70,70,(int)(255*fminf(1, mark*4 > 0 ? mark*4 : 0)));
+            for (int x = -1; x <= 1; x += 2) for (int y = -1; y <= 1; y += 2) d->AddLine({aim.x + x*r*.5f, aim.y + y*r*.5f}, {aim.x + x*r, aim.y + y*r}, c, 2.5f); }
+        if (cfg.hud) {
+            char text[96]; int mm = (int)session/60, ss = (int)session % 60;
+            snprintf(text, sizeof text, "K %d   D %d   K/D %.2f   %02d:%02d   %.0f FPS", mineCount, myDeaths, (float)mineCount/(myDeaths ? myDeaths : 1), mm, ss, ImGui::GetIO().Framerate);
+            ImVec2 ts = ImGui::CalcTextSize(text); float x = (screen.x - ts.x)/2, y = screen.y - ts.y - 14;
+            d->AddRectFilled({x - 12, y - 6}, {x + ts.x + 12, y + ts.y + 6}, IM_COL32(12,12,18,185), 7);
+            d->AddRectFilled({x - 12, y - 6}, {x - 8, y + ts.y + 6}, cc, 2); d->AddText({x, y}, IM_COL32_WHITE, text);
+        }
+    }
     if (bannerTime > 0 && cfg.banner) {          // kartu kecil di sisi kanan, tengah layar tetap bersih
         float age = 2.4f - bannerTime; bannerTime -= dt;
         ImVec2 screen = ImGui::GetIO().DisplaySize;
