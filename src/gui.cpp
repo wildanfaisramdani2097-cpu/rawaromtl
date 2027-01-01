@@ -73,7 +73,7 @@ static void Card(int i) {
     p.y -= lift; q.y -= lift;
     d->AddRectFilled(p, q, Mix({.09f,.06f,.16f,1}, {.24f,.08f,.45f,1}, s > h ? s : h), 12);
     d->AddRect(p, q, Mix({.3f,.2f,.5f,1}, {.35f,.6f,1,1}, s), 12, 0, 1 + s);
-    static const ImVec4 tint[FX_COUNT] = {{1,.2f,.25f,1}, {1,.78f,.25f,1}, {.25f,.9f,1,1}, {.75f,.35f,1,1}, {.75f,.4f,.18f,1}, {.85f,.68f,.4f,1}, {.3f,1,.5f,1}, {.65f,.4f,.2f,1}, {.6f,.3f,1,1}, {.6f,.8f,1,1}, {.4f,1,.75f,1}, {1,.45f,.75f,1}};
+    static const ImVec4 tint[FX_COUNT] = {{1,.2f,.25f,1}, {1,.78f,.25f,1}, {.25f,.9f,1,1}, {.75f,.35f,1,1}, {.75f,.4f,.18f,1}, {.85f,.68f,.4f,1}, {.3f,1,.5f,1}, {.65f,.4f,.2f,1}, {.6f,.3f,1,1}, {.6f,.8f,1,1}, {.4f,1,.75f,1}, {1,.45f,.75f,1}, {.9f,.12f,.1f,1}};
     ImVec2 c{p.x+80, p.y+34};
     ImU32 col = ImGui::GetColorU32(tint[i]);
     d->AddCircle(c, 20 + 2*sinf(t*3+i), col, 3 + i, 2);      // ikon berputar halus
@@ -122,18 +122,25 @@ static void Demo(int fx, int aura) {
             d->AddCircleFilled({x + sinf(i*2.4f)*22*(1 - ph*.6f), g - (i%9)*11 - ph*30}, 5*(1 - ph), IM_COL32(255, (int)(200*(1-ph)) + 30, 20, (int)(190*(1-ph)))); }
         if (aura == 3) for (int i = 0; i < 7; ++i) { ImVec2 p{x + sinf(i*5.f)*24, g - 10 - i*14.f};
             for (int k = 0; k < 4; ++k) { ImVec2 q{p.x + sinf(floorf(T*14) + i*3 + k*9)*11, p.y - 7}; d->AddLine(p, q, IM_COL32(120,200,255,255), 2); p = q; } }
+    } else if (fx == 12) {
+        float up = ease((t - .1f)/.25f), shut = ease((t - .53f)/.09f), down = ease((t - .78f)/.17f)*90;
+        d->AddEllipseFilled({x, g}, {85*up, 15*up}, IM_COL32(60,5,0,230));
+        if (t < .61f) man(x, g, 1.8f + sinf(T*9)*.5f, body);
+        for (int s = -1; s <= 1; s += 2) { float cx = x + s*(75 - 45*shut), top = g - (60 + 55*shut)*up + down;
+            if (down < 80) { d->AddBezierQuadratic({cx, g}, {cx + s*45.f, g - 60*up + down}, {x + s*(45 - 45*shut), top}, IM_COL32(110,25,25,255), 20*up);
+                for (int k = 1; k <= 5; ++k) { float v = k/6.f; ImVec2 p{cx + (x + s*(45 - 45*shut) - cx)*v, g + (top - g)*v}; d->AddTriangleFilled({p.x, p.y - 7}, {p.x, p.y + 7}, {p.x - s*22.f, p.y}, IM_COL32(245,232,180,255)); } } }
     } else if (fx >= 8) {
         float lift = fx == 10 ? ease((t - .3f)/.5f)*90 : fx == 11 ? ease((t - .25f)/.5f)*40 : fx == 8 ? ease((t - .25f)/.6f)*60 : 0;
-        bool gone = (fx == 9 && t > .7f) || (fx == 11 && t > .75f) || (fx == 13 && t > .7f) || (fx == 14 && t > .5f) || (fx == 8 && t > .85f);
-        if (fx == 12 && t > .45f) d->AddEllipseFilled({x, g - 4}, {46, 6}, body);
-        else if (!gone) man(x, g - lift, fx == 13 ? .3f : 1.6f + sinf(T*9)*.7f, fx == 9 && t > .35f ? IM_COL32(25,22,22,255) : body);
+        bool gone = (fx == 9 && t > .7f) || (fx == 11 && t > .75f) || (fx == 113 && t > .7f) || (fx == 114 && t > .5f) || (fx == 8 && t > .85f);
+        if (fx == 112 && t > .45f) d->AddEllipseFilled({x, g - 4}, {46, 6}, body);
+        else if (!gone) man(x, g - lift, fx == 113 ? .3f : 1.6f + sinf(T*9)*.7f, fx == 9 && t > .35f ? IM_COL32(25,22,22,255) : body);
         else for (int i = 0; i < 40; ++i) { float q = t - .5f; d->AddNgonFilled({x + cosf(i*2.4f)*220*q, g - 80 + sinf(i*3.7f)*50 + 200*q*q}, 3.5f, ImGui::GetColorU32(ImVec4(.5f + .5f*sinf(i*1.f), .6f, .5f + .5f*cosf(i*1.f), 1)), 4); }
         if (fx == 8) { d->AddCircleFilled({x, o.y + 60}, 20, IM_COL32_BLACK); for (int i = 1; i <= 3; ++i) d->AddEllipse({x, o.y + 60}, {20 + i*14.f, 5 + i*4.f}, IM_COL32(180,90,255,230), T*i*.4f, 0, 2); }
         if (fx == 9 && t > .18f && t < .55f) { ImVec2 p{x, o.y}; for (int k = 1; k <= 8; ++k) { ImVec2 q{x + sinf(floorf(T*18) + k*4)*16, o.y + (g - 90 - o.y)*k/8}; d->AddLine(p, q, IM_COL32(190,220,255,255), 4); p = q; } }
         if (fx == 10) { d->AddEllipseFilled({x, o.y + 45}, {55, 13}, IM_COL32(170,180,200,255)); d->AddCircleFilled({x, o.y + 33}, 16, IM_COL32(90,230,255,190)); if (t > .25f && t < .82f) d->AddTriangleFilled({x, o.y + 50}, {x - 55, g}, {x + 55, g}, IM_COL32(120,255,180,55)); }
-        if (fx == 12) { float y = g - 45 - 170*(1 - ease((t - .25f)/.2f)) - 180*ease((t - .72f)/.2f); d->AddRectFilled({x - 45, y}, {x + 45, y + 35}, IM_COL32(238,175,135,255), 16); d->AddRectFilled({x - 14, y - 90}, {x + 14, y + 5}, IM_COL32(238,175,135,255), 10); }
-        if (fx == 13 && t < .7f) for (int i = -3; i <= 3; ++i) d->AddTriangleFilled({x + i*14.f - 9, g}, {x + i*14.f + 9, g}, {x + i*18.f, g - ease(t/.35f)*(120 - abs(i)*22)}, IM_COL32(170,225,255,120));
-        if (fx == 14) { float y = o.y + 25 + 150*ease((t - .32f)/.18f); d->AddLine({x - 48, o.y}, {x - 48, g}, IM_COL32(110,70,40,255), 7); d->AddLine({x + 48, o.y}, {x + 48, g}, IM_COL32(110,70,40,255), 7); d->AddQuadFilled({x - 44, y}, {x + 44, y}, {x + 44, y + 14}, {x - 44, y + 34}, IM_COL32(190,200,215,255)); }
+        if (fx == 112) { float y = g - 45 - 170*(1 - ease((t - .25f)/.2f)) - 180*ease((t - .72f)/.2f); d->AddRectFilled({x - 45, y}, {x + 45, y + 35}, IM_COL32(238,175,135,255), 16); d->AddRectFilled({x - 14, y - 90}, {x + 14, y + 5}, IM_COL32(238,175,135,255), 10); }
+        if (fx == 113 && t < .7f) for (int i = -3; i <= 3; ++i) d->AddTriangleFilled({x + i*14.f - 9, g}, {x + i*14.f + 9, g}, {x + i*18.f, g - ease(t/.35f)*(120 - abs(i)*22)}, IM_COL32(170,225,255,120));
+        if (fx == 114) { float y = o.y + 25 + 150*ease((t - .32f)/.18f); d->AddLine({x - 48, o.y}, {x - 48, g}, IM_COL32(110,70,40,255), 7); d->AddLine({x + 48, o.y}, {x + 48, g}, IM_COL32(110,70,40,255), 7); d->AddQuadFilled({x - 44, y}, {x + 44, y}, {x + 44, y + 14}, {x - 44, y + 34}, IM_COL32(190,200,215,255)); }
     } else if (fx == 6) {                                          // lonceng
         float down = 1 - ease(t/.2f), hit = 0, shake = 0;
         for (int k = 0; k < 5; ++k) { float q = t - (.3f + .093f*k); if (q >= 0 && q < .07f) { hit = 1 - q/.07f; shake = sinf(q*700)*4*hit; } }
@@ -397,8 +404,8 @@ void DrawGui(bool& open) {
     case 4: Toggle("Suara efek", cfg.sound); ImGui::SliderFloat("Volume", &cfg.volume, 0, 1, "%.2f"); break;
     case 6:
         Toggle("Kill effect aktif", cfg.enabled); 
-        Toggle("Hanya kill saya", cfg.onlyMine); Toggle("Tampilkan ELIMINATED", cfg.banner);
-        Toggle("Suara Eliminated", cfg.streak); if (ImGui::Button("Tes Eliminated", {180, 32})) streakTest = 1;
+        Toggle("Hanya kill saya", cfg.onlyMine); 
+        Toggle("Suara Eliminated", cfg.streak); if (ImGui::Button("Tes Aura Emas", {180, 32})) streakTest = 1;
         Toggle("Warna pelangi", cfg.rainbow); ImGui::ColorEdit3("Warna RGB", cfg.color);
         ImGui::SliderFloat("Ukuran", &cfg.scale, .5f, 2.f); ImGui::SliderFloat("Durasi (detik)", &cfg.duration, 2, 8);
         break;
