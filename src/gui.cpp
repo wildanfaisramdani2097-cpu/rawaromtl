@@ -398,7 +398,7 @@ void DrawGui(bool& open) {
     case 6:
         Toggle("Kill effect aktif", cfg.enabled); 
         Toggle("Hanya kill saya", cfg.onlyMine); Toggle("Tampilkan ELIMINATED", cfg.banner);
-        Toggle("Kill Streak", cfg.streak); if (ImGui::Button("Tes Kill Streak", {180, 32})) streakTest = 1;
+        Toggle("Suara Eliminated", cfg.streak); if (ImGui::Button("Tes Eliminated", {180, 32})) streakTest = 1;
         Toggle("Warna pelangi", cfg.rainbow); ImGui::ColorEdit3("Warna RGB", cfg.color);
         ImGui::SliderFloat("Ukuran", &cfg.scale, .5f, 2.f); ImGui::SliderFloat("Durasi (detik)", &cfg.duration, 2, 8);
         break;

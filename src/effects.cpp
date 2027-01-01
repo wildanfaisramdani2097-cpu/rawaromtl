@@ -43,8 +43,7 @@ static const char* StreakName(int n) { return n == 2 ? "DOUBLE KILL" : n == 3 ? 
 static int streakCount;                             // angka yang ditampilkan
 static void AddStreak() {
     streak = streakGap < 30 ? streak + 1 : 1; streakGap = 0;
-    if (!cfg.streak || streak < 2) return;
-    streakLevel = streak > 5 ? 5 : streak; streakCount = streak; streakShow = 2.6f;
+    if (cfg.streak) streakLevel = 2;             // suara "Eliminated" tiap kill
 }
 static void Play(int type) {
     if (!cfg.sound) return;
@@ -113,9 +112,8 @@ void UpdateEffects(float dt) {
     streakGap += dt;
     if (IsDead(me)) streak = 0;                  // mati = streak hangus
     if (streakTest) {                            // tombol tes di menu
-        static int next = 2;
-        streakLevel = streakCount = next; streakShow = 2.6f; next = next < 5 ? next + 1 : 2;
-        streakTest = 0; PreviewEffect(cfg.fx);
+        streakLevel = 2;
+        streakTest = 0; PreviewEffect(cfg.fx); bannerTime = 1.8f;
     }
     V3 mine_pos = PedPos(me);
     uint8_t* mat = At<uint8_t*>((uintptr_t)me + 0x14);
@@ -1522,20 +1520,25 @@ static void UsePose(int slot, uint8_t* victim) {
     if (fxPose[slot].n > 0) { fxs[slot].pos = fxPose[slot].base; fxs[slot].victim = nullptr; }
 }
 
-static void StreakBoost(const Fx& f, int level) {
-    float t = f.age / cfg.duration, a = t > .8f ? (1 - t)*5 : 1;
-    V3 g = f.pos + V3{0,0,-.95f};
-    for (int i = 0; i < level; ++i) {                              // tiang petir mengelilingi
-        float q = i*6.2832f/level + clockT, ph = fmodf(f.age*1.4f + i*.2f, 1.f);
-        V3 base = g + V3{cosf(q)*2.6f, sinf(q)*2.6f, 0};
-        Tube(glow, base, base + V3{0,0,8}, .06f, Hue(i*.2f + clockT*.3f, a*.5f), 6);
-        Bolt(base + V3{0,0,7}, base, Hue(i*.2f + .1f, a), i*5.f);
-        Ring(g + V3{0,0,.08f}, ph*(2 + level), Hue(i*.2f, a*(1 - ph)), .03f);
+// aura kemenangan di badan pemain saat kill effect berjalan
+static void KillAura(V3 p, float age) {
+    if (age > 2.8f) return;
+    float a = Ease(age/.25f)*(1 - Ease((age - 2.1f)/.7f));
+    V3 feet = p + V3{0,0,-.95f};
+    for (int k = 0; k < 3; ++k) {                            // tiga pita cahaya melilit naik
+        V3 prev = feet;
+        for (int i = 0; i <= 40; ++i) {
+            float u = i/40.f, q = u*7.5f + clockT*4 + k*2.094f, r = .62f - .28f*u;
+            V3 x = feet + V3{cosf(q)*r, sinf(q)*r, u*2.15f*Ease(age/.6f)};
+            if (i) Tube(glow, prev, x, .006f + .016f*sinf(u*3.1416f), Hue(k*.09f + .08f + u*.08f, a*.9f), 5);
+            prev = x;
+        }
+        Spark(prev, .04f, Rgb(1, .97f, .75f, a));
     }
-    for (int i = 0; i < 30*level; ++i) {                           // kembang api
-        float ph = fmodf(f.age*.7f + i*.618f, 1.f), q = i*2.4f, r = ph*(1.5f + .4f*level);
-        Spark(g + V3{cosf(q)*r, sinf(q)*r, ph*5 - ph*ph*3.5f}, .022f, Hue(i*.037f, a*(1 - ph)));
-    }
+    for (int i = 0; i < 34; ++i) { float ph = fmodf(clockT*.9f + i*.618f, 1.f), q = i*2.4f, r = .35f + .5f*fmodf(i*.29f, 1.f);
+        Spark(feet + V3{cosf(q)*r, sinf(q)*r, ph*2.3f}, .014f*(1 - ph), Rgb(1, .85f, .35f, a*(1 - ph))); }
+    if (age < .6f) Ring(feet + V3{0,0,.05f}, .3f + age*3.5f, Rgb(1, .85f, .3f, a*(1 - age/.6f)), .03f);   // gelombang awal
+    Soft(glow, p, 1.25f, Rgb(1, .75f, .2f, a*.16f));
 }
 void RenderWorld() {
     uint8_t* me = At<uint8_t*>(0xB6F5F0);
@@ -1551,7 +1554,9 @@ void RenderWorld() {
     }
     Cosmetics();
     for (auto& f : fxs) if (f.live) DrawOne(f);
-    for (int i = 0; i < 8; ++i) if (fxs[i].live && fxStreak[i] > 1) StreakBoost(fxs[i], fxStreak[i]);
+    float newest = 99;
+    for (auto& f : fxs) if (f.live && f.age < newest) newest = f.age;
+    if (!IsDead(me)) KillAura(PedPos(me), newest);
     Flush(solid); Flush(fade); Flush(glow);
 }
 
@@ -1633,28 +1638,30 @@ void DrawEffects(ImDrawList* d, float dt) {
     }
     DrawRip(d);
     DrawSprites(d);
-    if (streakShow > 0) {                        // tulisan besar kill streak
-        float age = 2.6f - streakShow; streakShow -= dt;
-        const char* text = StreakName(streakCount);
-        ImVec2 screen = ImGui::GetIO().DisplaySize;
-        float pop = age < .25f ? 2.2f - 4.8f*age : 1.f, size = screen.y*.09f*pop, alpha = streakShow > .4f ? 1.f : fmaxf(0, streakShow/.4f);
-        float w = ImGui::GetFont()->CalcTextSizeA(size, 9999, 0, text).x;
-        ImVec2 at{(screen.x - w)/2, screen.y*.27f - size/2};
-        float r, gg, b; ImGui::ColorConvertHSVtoRGB(fmodf(age*.9f, 1.f), .85f, 1, r, gg, b);
-        ImU32 glowCol = ImGui::ColorConvertFloat4ToU32({r, gg, b, alpha*.35f}), main = ImGui::ColorConvertFloat4ToU32({1, .92f, .35f, alpha});
-        for (int i = 0; i < 16; ++i) { float q = i*.3927f;
-            d->AddText(nullptr, size, {at.x + cosf(q)*size*.09f, at.y + sinf(q)*size*.09f}, glowCol, text);
-            float q0 = q + age*2; d->AddTriangleFilled({screen.x/2, screen.y*.27f}, {screen.x/2 + cosf(q0)*w, screen.y*.27f + sinf(q0)*size*2.2f}, {screen.x/2 + cosf(q0 + .09f)*w, screen.y*.27f + sinf(q0 + .09f)*size*2.2f}, ImGui::ColorConvertFloat4ToU32({r, gg, b, alpha*.12f})); }
-        d->AddText(nullptr, size, {at.x + 4, at.y + 4}, ImGui::ColorConvertFloat4ToU32({0, 0, 0, alpha}), text);
-        d->AddText(nullptr, size, at, main, text);
-    }
-    if (bannerTime > 0 && cfg.banner) {
-        bannerTime -= dt;
+    if (bannerTime > 0 && cfg.banner) {          // ELIMINATED kecil, huruf muncul bergelombang
+        float age = 1.8f - bannerTime; bannerTime -= dt;
         const char* text = "ELIMINATED";
-        float size = 42, w = ImGui::GetFont()->CalcTextSizeA(size, 9999, 0, text).x;
-        ImVec2 at{(ImGui::GetIO().DisplaySize.x - w) / 2, ImGui::GetIO().DisplaySize.y * .18f};
-        ImU32 col = ImGui::ColorConvertFloat4ToU32({cfg.color[0], cfg.color[1], cfg.color[2], bannerTime > 1 ? 1.f : bannerTime < 0 ? 0.f : bannerTime});
-        d->AddText(nullptr, size, {at.x+3, at.y+3}, IM_COL32_BLACK, text);
-        d->AddText(nullptr, size, at, col, text);
+        ImVec2 screen = ImGui::GetIO().DisplaySize;
+        float size = screen.y*.034f, gap = size*.14f, total = -gap, fadeOut = bannerTime < .35f ? fmaxf(0, bannerTime/.35f) : 1.f;
+        for (int n = 0; n < 10; ++n) total += ImGui::GetFont()->CalcTextSizeA(size, 9999, 0, text + n, text + n + 1).x + gap;
+        float x = (screen.x - total)/2, y = screen.y*.2f, grow = Ease(age/.35f)*total/2;
+        auto color = [](float r, float g, float b, float al) { return ImGui::ColorConvertFloat4ToU32({r, g, b, al}); };
+        for (int side = -1; side <= 1; side += 2) {          // garis cahaya membuka ke samping
+            float x0 = screen.x/2 + side*6.f, x1 = screen.x/2 + side*(grow + size);
+            d->AddLine({x0, y + size*1.3f}, {x1, y + size*1.3f}, color(1, .25f, .3f, .85f*fadeOut), 2);
+            d->AddCircleFilled({x1, y + size*1.3f}, 3, color(1, .85f, .4f, fadeOut));
+        }
+        for (int n = 0; n < 10; ++n) {
+            float w = ImGui::GetFont()->CalcTextSizeA(size, 9999, 0, text + n, text + n + 1).x;
+            float in = Ease((age - n*.035f)/.18f);
+            float yy = y - (1 - in)*size*1.2f + sinf(age*9 - n*.6f)*size*.07f, al = in*fadeOut;
+            float shine = fmaxf(0, 1 - fabsf(age*14 - 3 - n)*.45f);       // kilau menyapu
+            for (int q = 0; q < 8; ++q) d->AddText(nullptr, size, {x + cosf(q*.785f)*2.5f, yy + sinf(q*.785f)*2.5f}, color(1, .12f, .2f, al*.28f), text + n, text + n + 1);
+            d->AddText(nullptr, size, {x + 1.5f, yy + 2}, color(0, 0, 0, al*.8f), text + n, text + n + 1);
+            d->AddText(nullptr, size, {x, yy}, color(1, .9f + .1f*shine, .62f + .38f*shine, al), text + n, text + n + 1);
+            x += w + gap;
+        }
+        for (int n = 0; n < 8; ++n) { float q = age*3 + n*.785f;
+            d->AddCircleFilled({screen.x/2 + cosf(q)*total*.65f, y + size*.6f + sinf(q)*size}, 1.8f, color(1, .8f, .35f, fadeOut*.8f)); }
     }
 }
