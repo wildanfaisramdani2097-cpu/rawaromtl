@@ -15,7 +15,7 @@ inline const char* FX_NAME[FX_COUNT] = {"Hujan Pedang", "Sabit Malaikat Maut", "
 
 struct Config {
     int fx = 0, favorites = 0, pet = 0, aura = 0, wpnAura = 0, steps = 0;
-    int enabled = 1, onlyMine = 1, randomFav = 0, rainbow = 0, sound = 1, banner = 1, cycle = 1, streak = 1;
+    int enabled = 1, onlyMine = 1, randomFav = 0, rainbow = 0, sound = 1, banner = 1, cycle = 1, streak = 1, theme = 0, mark = 1;
     float color[3] = {0.65f, 0.2f, 1.f}, scale = 1.f, duration = 3.5f, volume = 0.7f;
 };
 inline Config cfg;

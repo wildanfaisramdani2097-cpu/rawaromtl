@@ -1582,6 +1582,18 @@ static void KillAura(uint8_t* me, float age) {                // kilau emas mene
     }
     if (age < .5f) Ring(feet + V3{0,0,.05f}, .25f + age*2.6f, Rgb(1,.82f,.25f,a*(1 - age*2)), .018f);
 }
+static void Impact(const Fx& f) {             // kilatan, gelombang, dan bara saat efek dimulai
+    if (f.age > .7f) return;
+    static const float HUE[13] = {.1f, .76f, .06f, .5f, .0f, .1f, .36f, .08f, .76f, .6f, .42f, .9f, .01f};
+    float k = f.age/.7f, fade1 = (1 - k)*(1 - k), h = HUE[f.type % 13];
+    V3 g = f.pos + V3{0,0,-.92f};
+    Ring(g, .2f + 3.2f*Ease(k), Hue(h, fade1), .05f*(1 - k) + .005f);
+    Ring(g + V3{0,0,.5f}, .1f + 2.f*Ease(k), Hue(h + .06f, fade1*.7f), .02f);
+    Soft(glow, f.pos, .6f + 2.2f*k, Hue(h, fade1*.5f));
+    for (int i = 0; i < 40; ++i) { float q = i*2.4f, sp = 1.4f + fmodf(i*.37f, 1.8f);
+        V3 d{cosf(q)*sp, sinf(q)*sp, .5f + fmodf(i*.71f, 2.2f)}, x = g + d*f.age*1.6f; x.z -= 3*f.age*f.age;
+        Tube(glow, x, x - Norm(d)*(.18f*(1 - k)), .008f, Hue(h + fmodf(i*.013f, .1f), 1 - k), 3); }
+}
 void RenderWorld() {
     uint8_t* me = At<uint8_t*>(0xB6F5F0);
     if (!me) return;
@@ -1595,7 +1607,7 @@ void RenderWorld() {
         BodyFx(fxs[i], i, t, t > .85f ? (1 - t)/.15f : 1);
     }
     Cosmetics();
-    for (auto& f : fxs) if (f.live) DrawOne(f);
+    for (auto& f : fxs) if (f.live) { DrawOne(f); Impact(f); }
     float newest = 99;
     for (auto& f : fxs) if (f.live && f.age < newest) newest = f.age;
     if (!IsDead(me)) KillAura(me, newest);
@@ -1679,6 +1691,14 @@ void DrawEffects(ImDrawList* d, float dt) {
         d->AddText({20, ImGui::GetIO().DisplaySize.y * .6f}, IM_COL32(255, 220, 80, 255), info.c_str());
     }
     DrawRip(d);
+    if (cfg.mark) {                              // watermark kecil
+        const char* label = "STILL WORK BY WILDAN";
+        ImVec2 ts = ImGui::CalcTextSize(label); float x = ImGui::GetIO().DisplaySize.x*.5f - ts.x/2;
+        float hue = fmodf((float)ImGui::GetTime()*.1f, 1.f), r, gg, b; ImGui::ColorConvertHSVtoRGB(hue, .7f, 1, r, gg, b);
+        d->AddRectFilled({x - 12, 6}, {x + ts.x + 12, 12 + ts.y}, IM_COL32(12,12,18,190), 7);
+        d->AddRectFilled({x - 4, 11 + ts.y}, {x + ts.x + 4, 13 + ts.y}, ImGui::ColorConvertFloat4ToU32({r, gg, b, 1}), 1);
+        d->AddText({x, 9}, IM_COL32_WHITE, label);
+    }
     DrawSprites(d);
 
 }
