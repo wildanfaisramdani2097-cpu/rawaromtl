@@ -1,3 +1,4 @@
+#define _SILENCE_EXPERIMENTAL_COROUTINE_DEPRECATION_WARNINGS
 #include "common.h"
 #include <cstdio>
 #include <vector>
