@@ -1,5 +1,21 @@
 #include "common.h"
 #include <cstdio>
+#include <vector>
+#include <mutex>
+#include <thread>
+#include <chrono>
+#include <algorithm>
+#include <objidl.h>
+#include <shlwapi.h>
+namespace Gdiplus { using std::min; using std::max; }
+#include <gdiplus.h>
+#include <winrt/Windows.Foundation.h>
+#include <winrt/Windows.Foundation.Collections.h>
+#include <winrt/Windows.Media.Control.h>
+#include <winrt/Windows.Storage.Streams.h>
+#pragma comment(lib, "windowsapp.lib")
+#pragma comment(lib, "shlwapi.lib")
+#pragma comment(lib, "gdiplus.lib")
 #include <cstdlib>
 #include <cstring>
 #include <shellapi.h>
@@ -34,6 +50,9 @@ void LoadConfig() {
 }
 
 void SetupStyle() {
+    ImGuiIO& fontIo = ImGui::GetIO();                     // huruf tebal bawaan Windows
+    const char* font = "C:\\Windows\\Fonts\\segoeuib.ttf";
+    if (GetFileAttributesA(font) != INVALID_FILE_ATTRIBUTES) fontIo.Fonts->AddFontFromFileTTF(font, 17.f);
     ImGuiStyle& s = ImGui::GetStyle();
     ImGui::StyleColorsDark();
     s.WindowRounding = 14; s.FrameRounding = 8; s.ChildRounding = 10; s.GrabRounding = 8;
@@ -297,6 +316,105 @@ static void EffectRows(bool onlyFav) {
     if (!shown) ImGui::TextDisabled("Belum ada favorit. Klik ikon segi lima di daftar efek.");
 }
 
+// ===== Spotify: data lagu dari kontrol media Windows =====
+struct Song { std::string title, artist, album; std::vector<uint8_t> art; double pos = 0, len = 0; ULONGLONG at = 0; bool playing = false; int version = 0; };
+static Song song; static std::mutex songLock;
+static void MediaThread() {
+    using namespace winrt::Windows::Media::Control;
+    using namespace winrt::Windows::Storage::Streams;
+    try { winrt::init_apartment(); } catch (...) { return; }
+    for (;; Sleep(700)) try {
+        auto manager = GlobalSystemMediaTransportControlsSessionManager::RequestAsync().get();
+        GlobalSystemMediaTransportControlsSession session{nullptr};
+        for (auto const& s : manager.GetSessions()) if (winrt::to_string(s.SourceAppUserModelId()).find("Spotify") != std::string::npos) session = s;
+        if (!session) session = manager.GetCurrentSession();
+        if (!session) { std::lock_guard<std::mutex> g(songLock); song.title.clear(); continue; }
+        auto info = session.TryGetMediaPropertiesAsync().get();
+        auto line = session.GetTimelineProperties();
+        bool playing = session.GetPlaybackInfo().PlaybackStatus() == GlobalSystemMediaTransportControlsSessionPlaybackStatus::Playing;
+        std::string title = winrt::to_string(info.Title()), artist = winrt::to_string(info.Artist());
+        std::vector<uint8_t> art; bool changed;
+        { std::lock_guard<std::mutex> g(songLock); changed = title != song.title || artist != song.artist || song.art.empty(); }
+        if (changed && info.Thumbnail()) {
+            auto stream = info.Thumbnail().OpenReadAsync().get();
+            uint32_t size = (uint32_t)stream.Size();
+            if (size && size < 4000000) {
+                Buffer buffer(size); stream.ReadAsync(buffer, size, InputStreamOptions::None).get();
+                auto reader = DataReader::FromBuffer(buffer); art.resize(buffer.Length()); reader.ReadBytes(art);
+            }
+        }
+        std::lock_guard<std::mutex> g(songLock);
+        song.title = title; song.artist = artist; song.album = winrt::to_string(info.AlbumTitle()); song.playing = playing;
+        song.pos = std::chrono::duration<double>(line.Position()).count(); song.len = std::chrono::duration<double>(line.EndTime()).count(); song.at = GetTickCount64();
+        if (!art.empty()) { song.art = art; ++song.version; }
+    } catch (...) {}
+}
+static IDirect3DTexture9* CoverTexture(const std::vector<uint8_t>& bytes) {
+    IDirect3DTexture9* tex = nullptr; ULONG_PTR token; Gdiplus::GdiplusStartupInput in;
+    if (bytes.empty() || Gdiplus::GdiplusStartup(&token, &in, nullptr) != Gdiplus::Ok) return nullptr;
+    if (IStream* stream = SHCreateMemStream(bytes.data(), (UINT)bytes.size())) {
+        {
+            Gdiplus::Bitmap source(stream), bmp(256, 256, PixelFormat32bppARGB);
+            { Gdiplus::Graphics g(&bmp); g.DrawImage(&source, 0, 0, 256, 256); }
+            Gdiplus::Rect rect(0, 0, 256, 256); Gdiplus::BitmapData data; D3DLOCKED_RECT lr;
+            IDirect3DDevice9* dev = *(IDirect3DDevice9**)0xC97C28;
+            if (bmp.LockBits(&rect, Gdiplus::ImageLockModeRead, PixelFormat32bppARGB, &data) == Gdiplus::Ok) {
+                if (SUCCEEDED(dev->CreateTexture(256, 256, 1, 0, D3DFMT_A8R8G8B8, D3DPOOL_MANAGED, &tex, nullptr)) && SUCCEEDED(tex->LockRect(0, &lr, nullptr, 0))) {
+                    for (int y = 0; y < 256; ++y) memcpy((char*)lr.pBits + y*lr.Pitch, (char*)data.Scan0 + y*data.Stride, 1024);
+                    tex->UnlockRect(0);
+                }
+                bmp.UnlockBits(&data);
+            }
+        }
+        stream->Release();
+    }
+    Gdiplus::GdiplusShutdown(token);
+    return tex;
+}
+static void SpotifyPage() {
+    static bool started; if (!started) { started = true; std::thread(MediaThread).detach(); }
+    static IDirect3DTexture9* cover; static int shown;
+    Song s; { std::lock_guard<std::mutex> g(songLock); s = song; }
+    if (s.version != shown) { shown = s.version; if (cover) cover->Release(); cover = CoverTexture(s.art); }
+    ImDrawList* d = ImGui::GetWindowDrawList(); ImVec2 o = ImGui::GetCursorScreenPos();
+    const ImU32 green = IM_COL32(30,215,96,255), grey = IM_COL32(179,179,179,255);
+    d->AddRectFilled(o, {o.x + 600, o.y + 400}, IM_COL32(18,18,18,255), 12);
+    d->AddRectFilledMultiColor({o.x, o.y + 10}, {o.x + 600, o.y + 190}, IM_COL32(30,215,96,80), IM_COL32(30,215,96,40), IM_COL32(30,215,96,0), IM_COL32(30,215,96,0));
+    d->AddCircleFilled({o.x + 26, o.y + 24}, 11, green); for (int k = 0; k < 3; ++k) d->AddBezierQuadratic({o.x + 19.f + k, o.y + 20 + k*4.f}, {o.x + 26, o.y + 17 + k*4.f}, {o.x + 33.f - k, o.y + 21 + k*4.f}, IM_COL32_BLACK, 1.6f);
+    d->AddText({o.x + 46, o.y + 15}, IM_COL32_WHITE, "Spotify");
+    ImVec2 a{o.x + 24, o.y + 56};
+    if (cover) d->AddImageRounded((ImTextureID)cover, a, {a.x + 210, a.y + 210}, {0,0}, {1,1}, IM_COL32_WHITE, 8);
+    else { d->AddRectFilled(a, {a.x + 210, a.y + 210}, IM_COL32(40,40,40,255), 8); d->AddText({a.x + 70, a.y + 98}, grey, "Tanpa sampul"); }
+    d->PushClipRect({o.x + 252, o.y}, {o.x + 590, o.y + 400}, true);
+    d->AddText({o.x + 254, o.y + 120}, grey, s.playing ? "SEDANG DIPUTAR" : "DIJEDA");
+    d->AddText(nullptr, 30, {o.x + 254, o.y + 144}, IM_COL32_WHITE, s.title.empty() ? "Putar lagu di Spotify" : s.title.c_str());
+    d->AddText(nullptr, 20, {o.x + 254, o.y + 184}, grey, s.artist.c_str());
+    d->AddText({o.x + 254, o.y + 214}, grey, s.album.c_str());
+    d->PopClipRect();
+    double pos = s.pos + (s.playing ? (GetTickCount64() - s.at)/1000.0 : 0); if (pos > s.len) pos = s.len;
+    float k = s.len > 0 ? (float)(pos/s.len) : 0;
+    char left[12], right[12]; snprintf(left, 12, "%d:%02d", (int)pos/60, (int)pos % 60); snprintf(right, 12, "%d:%02d", (int)s.len/60, (int)s.len % 60);
+    d->AddText({o.x + 24, o.y + 292}, grey, left); d->AddText({o.x + 542, o.y + 292}, grey, right);
+    d->AddRectFilled({o.x + 70, o.y + 299}, {o.x + 530, o.y + 304}, IM_COL32(77,77,77,255), 3);
+    d->AddRectFilled({o.x + 70, o.y + 299}, {o.x + 70 + 460*k, o.y + 304}, green, 3); d->AddCircleFilled({o.x + 70 + 460*k, o.y + 301.5f}, 6, IM_COL32_WHITE);
+    const BYTE keys[3] = {VK_MEDIA_PREV_TRACK, VK_MEDIA_PLAY_PAUSE, VK_MEDIA_NEXT_TRACK};
+    for (int i = 0; i < 3; ++i) {
+        ImVec2 c{o.x + 230 + i*70.f, o.y + 350}; ImGui::PushID(i);
+        if (Hit("media", {c.x - 26, c.y - 26}, {52, 52})) { keybd_event(keys[i], 0, 0, 0); keybd_event(keys[i], 0, KEYEVENTF_KEYUP, 0); }
+        bool hot = ImGui::IsItemHovered(); ImGui::PopID();
+        if (i == 1) {
+            d->AddCircleFilled(c, hot ? 28.f : 25.f, IM_COL32_WHITE);
+            if (s.playing) { d->AddRectFilled({c.x - 8, c.y - 10}, {c.x - 3, c.y + 10}, IM_COL32_BLACK); d->AddRectFilled({c.x + 3, c.y - 10}, {c.x + 8, c.y + 10}, IM_COL32_BLACK); }
+            else d->AddTriangleFilled({c.x - 6, c.y - 11}, {c.x - 6, c.y + 11}, {c.x + 11, c.y}, IM_COL32_BLACK);
+        } else { float v = i ? 1.f : -1.f; ImU32 col = hot ? IM_COL32_WHITE : grey;
+            d->AddTriangleFilled({c.x - 8*v, c.y - 9}, {c.x - 8*v, c.y + 9}, {c.x + 7*v, c.y}, col); d->AddRectFilled({c.x + 7*v - 1.5f, c.y - 9}, {c.x + 7*v + 1.5f, c.y + 9}, col); }
+    }
+    if (Hit("openapp", {o.x + 470, o.y + 336}, {110, 28})) ShellExecuteA(nullptr, "open", "spotify:", nullptr, nullptr, SW_SHOWNORMAL);
+    d->AddRect({o.x + 470, o.y + 336}, {o.x + 580, o.y + 364}, ImGui::IsItemHovered() ? IM_COL32_WHITE : grey, 14);
+    d->AddText({o.x + 489, o.y + 342}, IM_COL32_WHITE, "Buka app");
+    ImGui::SetCursorScreenPos({o.x, o.y + 400}); ImGui::Dummy({600, 1});
+}
+
 void DrawGui(bool& open) {
     static int page = 0; static float show = 0, barY = 0, slide = 0; static double last = 0; static bool mini = false;
     ImGuiIO& io = ImGui::GetIO();
@@ -382,22 +500,7 @@ void DrawGui(bool& open) {
             ImGui::BeginChild("list", {345, 0}); EffectRows(page == 5); ImGui::EndChild(); ImGui::SameLine();
             ImGui::BeginGroup(); Demo(cfg.fx, -1); ImGui::TextColored(Accent(), "%s", FX_NAME[cfg.fx]); ImGui::EndGroup();
             break;
-    case 2: {
-        static std::string song; static double checked = -10;
-        if (ImGui::GetTime() - checked > 2) { checked = ImGui::GetTime(); song = SpotifyTitle(); }
-        ImGui::TextColored({.2f,1,.45f,1}, "SPOTIFY");
-        ImGui::TextWrapped("%s", song.empty() ? "Spotify desktop belum memutar lagu." : song.c_str());
-        ImGui::Spacing();
-        auto key = [](BYTE k) { keybd_event(k, 0, 0, 0); keybd_event(k, 0, KEYEVENTF_KEYUP, 0); };
-        ImGui::PushStyleColor(ImGuiCol_Button, {.1f,.65f,.3f,1});
-        if (ImGui::Button("<< Sebelumnya", {170, 46})) key(VK_MEDIA_PREV_TRACK);
-        ImGui::SameLine(); if (ImGui::Button("Putar / Jeda", {170, 46})) key(VK_MEDIA_PLAY_PAUSE);
-        ImGui::SameLine(); if (ImGui::Button("Berikutnya >>", {170, 46})) key(VK_MEDIA_NEXT_TRACK);
-        if (ImGui::Button("Buka aplikasi Spotify", {255, 40})) ShellExecuteA(nullptr, "open", "spotify:", nullptr, nullptr, SW_SHOWNORMAL);
-        ImGui::SameLine(); if (ImGui::Button("Buka Spotify Web", {255, 40})) ShellExecuteA(nullptr, "open", "https://open.spotify.com", nullptr, nullptr, SW_SHOWNORMAL);
-        ImGui::PopStyleColor();
-        ImGui::TextDisabled("Membuka aplikasi/web akan keluar sementara dari game (Alt+Tab).");
-        break; }
+    case 2: SpotifyPage(); break;
     case 3: {
         ImGui::BeginChild("list", {345, 0});
         auto row = [](const char* title, int& v, const char* const* names, const int* val, int n) {
@@ -418,15 +521,13 @@ void DrawGui(bool& open) {
         static const char* foot[] = {"Mati", "Cincin", "Api", "Tapak", "Ledakan", "Bunga", "Riak", "Kilat"};
         static const int val[] = {0, 1, 2, 3, 4, 5, 6, 7, 8};
         row("Aura Badan", cfg.aura, body, bv, 11); row("Aura Senjata", cfg.wpnAura, weapon, val, 9); row("Aura Kaki", cfg.steps, foot, val, 8);
-        static const char* killName[] = {"Mati", "Emas", "Api", "Es", "Listrik", "Bayangan", "Pelangi"};
-        row("Aura Saat Kill", cfg.killAura, killName, val, 7);
         ImGui::TextColored({1,.78f,.25f,1}, "Posisi aura senjata");
         ImGui::SliderFloat("Naik", &cfg.wpnUp, -.15f, .3f, "%.2f"); ImGui::SliderFloat("Maju", &cfg.wpnFwd, -.3f, .4f, "%.2f");
         ImGui::EndChild(); ImGui::SameLine();
         ImGui::BeginGroup(); ImGui::TextColored({1,.78f,.25f,1}, "PREVIEW AURA"); Demo(0, cfg.aura == 1 ? 2 : cfg.aura); ImGui::EndGroup();
         break; }
         case 4:
-            Section("Audio"); Row("Suara efek", "Suara tiap kill effect", cfg.sound); Row("Suara Eliminated", "Suara penyiar saat kill", cfg.streak);
+            Section("Audio"); Row("Suara efek", "Suara tiap kill effect", cfg.sound); 
             ImGui::SliderFloat("Volume", &cfg.volume, 0, 1, "%.2f");
             break;
         case 6: {
@@ -444,7 +545,7 @@ void DrawGui(bool& open) {
             Row("Notifikasi Eliminated", "Kartu kecil di sisi kanan", cfg.banner); Row("Watermark", "Label kecil di pojok layar", cfg.mark); Row("Warna efek pelangi", "Warna efek berganti", cfg.rainbow);
             ImGui::ColorEdit3("Warna efek", cfg.color);
             ImGui::SliderFloat("Ukuran efek", &cfg.scale, .5f, 2.f); ImGui::SliderFloat("Durasi (detik)", &cfg.duration, 2, 8);
-            if (ImGui::Button("Tes Aura Kill", {180, 32})) streakTest = 1;
+            
             break; }
         default:
             Section("Tentang"); ImGui::TextWrapped("Still work by Wildan. Efek kosmetik lokal."); ImGui::TextWrapped("Buka: CTRL+K, /kefek, /rawarontek, /killeffects");

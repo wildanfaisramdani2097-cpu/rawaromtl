@@ -13,7 +13,7 @@ constexpr int FX_COUNT = 18;
 inline const char* FX_NAME[FX_COUNT] = {"Hujan Pedang", "Sabit Malaikat Maut", "Meteor Kiamat", "Tentakel Kraken", "Besi Karatan", "Tali Langit", "Lonceng Hantu", "Peti Mati", "Lubang Hitam", "Petir Hukuman",
     "Penculikan UFO", "Balon Meletus", "Rahang Neraka", "Es Beku",
     "Meleleh Lava", "Kupu-Kupu Jiwa",
-    "Supernova", "Erupsi Vulkanik"};
+    "Supernova", "Gergaji Neraka"};
 
 struct Config {
     int fx = 0, favorites = 0, pet = 0, aura = 0, wpnAura = 0, steps = 0;
